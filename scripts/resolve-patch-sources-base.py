@@ -551,6 +551,9 @@ def resolve(
                     )
                 write_bytes(output_path, data)
                 record.update({"url": selected_url, "selection": "first-valid"})
+                for metadata in ("project_version", "upstream_commit"):
+                    if spec.get(metadata):
+                        record[metadata] = spec[metadata]
             else:
                 raise ResolverError(f"unknown component kind {kind!r} for {component}")
 
