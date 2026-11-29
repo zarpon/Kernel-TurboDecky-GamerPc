@@ -130,7 +130,7 @@ fetch_requested_patch_series() {
     "$REQUESTED_SERIES_DIR/11-o3.patch" "11-o3" \
     "__DYNAMIC_PATCH_LOCK_REQUIRED__:o3"
 
-  fetch_candidate_patch "libbpf Wmaybe-uninitialized workaround" \
+  fetch_candidate_patch "libbpf upstream v4 initialization fix" \
     "$REQUESTED_SERIES_DIR/13-libbpf-uninitialized.patch" "13-libbpf-uninitialized" \
     "__DYNAMIC_PATCH_LOCK_REQUIRED__:libbpf_uninitialized"
 
@@ -236,7 +236,13 @@ apply_requested_patch() {
 apply_requested_patch_series() {
   apply_requested_patch "Clear Linux performance patches" "$REQUESTED_SERIES_DIR/09-clear.patch" "09-clear"
   apply_requested_patch "Optimize harder O3" "$REQUESTED_SERIES_DIR/11-o3.patch" "11-o3"
-  apply_requested_patch "libbpf Wmaybe-uninitialized workaround" "$REQUESTED_SERIES_DIR/13-libbpf-uninitialized.patch" "13-libbpf-uninitialized"
+  python3 "$ROOT/scripts/apply-libbpf-upstream-fix.py" \
+    --source-dir "$KERNELDIR" \
+    --patch "$REQUESTED_SERIES_DIR/13-libbpf-uninitialized.patch" \
+    --result "$LOGDIR/13-libbpf-upstream-result.json" \
+    --lock "$RESOLVED_PATCH_ROOT/patch-lock.json" \
+    | tee "$LOGDIR/13-libbpf-upstream-validation.log"
+  cp "$RESOLVED_PATCH_ROOT/patch-lock.json" "$LOGDIR/patch-lock.json"
   apply_requested_patch "Universal x86 CPU optimizations" "$REQUESTED_SERIES_DIR/14-cpu-optimizations.patch" "14-cpu-optimizations"
   python3 "$ROOT/scripts/normalize-cpu-optimizations-generic.py" \
     "$KERNELDIR/arch/x86/Kconfig.cpu" "$KERNELDIR/arch/x86/Makefile" \

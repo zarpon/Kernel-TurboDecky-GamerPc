@@ -15,6 +15,7 @@ PATCH_NAMES = {
     'reflex': 'REFLEX', 'adios': 'ADIOS', 'zram_ir': 'ZRAM-IR',
     'ath11k_disable_key': 'ath11k: correção upstream de rekey',
     'ath11k_rekey_flags': 'ath11k: correção da comparação do tipo de chave',
+    'libbpf_uninitialized': 'libbpf: inicialização upstream v4',
 }
 TOPICS = (
     ('Gráficos e GPU', r'\b(?:drm|amdgpu|radeon|nouveau|i915|xe|gpu)\b'),
@@ -103,6 +104,28 @@ def patch_table(lock: dict) -> list[str]:
         version = data.get('project_version') or 'não declarada (ver fonte)'
         target = data.get('kernel_target') or 'genérico / não declarado'
         method = data.get('selection') or 'não declarada'
+        application = data.get('application')
+        if key == 'libbpf_uninitialized':
+            commit = 'fab45b962749184e1a1a57c7c583782b78fad539'
+            if not isinstance(application, dict):
+                raise ValueError('libbpf upstream integration proof is missing')
+            hashes = application.get('verified_files')
+            if (application.get('status') not in {'already-integrated', 'applied'}
+                    or application.get('upstream_commit') != commit
+                    or data.get('upstream_commit') != commit
+                    or application.get('patch_sha256') != data['sha256']
+                    or not re.fullmatch(r'[0-9a-f]{40}', str(application.get('kernel_commit', '')))
+                    or not isinstance(hashes, dict)
+                    or set(hashes) != {'tools/lib/bpf/elf.c'}
+                    or not re.fullmatch(r'[0-9a-f]{64}', str(hashes.get('tools/lib/bpf/elf.c', '')))):
+                raise ValueError('libbpf upstream integration proof is invalid')
+            if (application['status'] == 'already-integrated'
+                    and application.get('source_sha256_before') != hashes['tools/lib/bpf/elf.c']):
+                raise ValueError('already-integrated libbpf source was changed')
+            if (lock.get('kernel', {}).get('commit')
+                    and lock['kernel']['commit'] != application['kernel_commit']):
+                raise ValueError('libbpf proof uses a different source kernel')
+            method += ' / ' + application['status']
         lines.append(f'| **{clean(name)}** | `{clean(version)}` | `{clean(target)}` | {clean(method)} |')
         details += [f'**{clean(name)}**', f'- Origem: `{clean(data.get("repo") or data.get("url") or "local")}`',
                     f'- Arquivo: `{clean(data.get("selected_path") or data.get("path") or data.get("output") or "unknown")}`',
@@ -120,6 +143,11 @@ def patch_table(lock: dict) -> list[str]:
         latest = data.get('latest_upstream_version') or data.get('latest_upstream_project_version')
         if latest:
             details.append(f'- Revisão global upstream: `{clean(latest)}`')
+        if key == 'libbpf_uninitialized':
+            details += [f'- Resultado na árvore compilada: `{application["status"]}`.',
+                        f'- Commit da fonte do kernel: `{application["kernel_commit"]}`.',
+                        f'- SHA256 verificado de `tools/lib/bpf/elf.c`: `{application["verified_files"]["tools/lib/bpf/elf.c"]}`.',
+                        '- A revisão v4 inicializa os membros em `elf_open`; a supressão de diagnóstico da revisão v2 foi substituída.']
         details.append('')
     return lines + ['', '<details>', '<summary>Fontes, commits e checksums completos dos patches</summary>', ''] + details + ['</details>']
 

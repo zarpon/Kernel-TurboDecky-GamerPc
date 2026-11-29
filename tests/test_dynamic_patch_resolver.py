@@ -51,6 +51,21 @@ def init_repo(path: Path, files: dict[str, str]) -> None:
 
 
 class ResolverTests(unittest.TestCase):
+    def test_immutable_http_revision_metadata_is_preserved_in_lock(self) -> None:
+        commit = "fab45b962749184e1a1a57c7c583782b78fad539"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = {"components": {"libbpf_uninitialized": {
+                "kind": "http_patch", "output": "13-libbpf.patch",
+                "urls": [f"https://github.com/torvalds/linux/commit/{commit}.patch"],
+                "project_version": "v4", "upstream_commit": commit,
+            }}}
+            with mock.patch.object(resolver_module.base, "fetch_url", return_value=patch("libbpf fixture").encode()):
+                lock = resolver_module.resolve(manifest, root / "resolved", resolver_module.KernelVersion.parse("7.3.6"), "7.3")
+            component = lock["components"]["libbpf_uninitialized"]
+            self.assertEqual(component["project_version"], "v4")
+            self.assertEqual(component["upstream_commit"], commit)
+
     def test_real_adios_names_select_latest_release_then_native_variant(self) -> None:
         upstream_paths = {
             "patches/stable/0001-linux7.3-rc1-ADIOS-3.3.0r3.patch": patch("ADIOS 3.3.0r3", "adios"),
