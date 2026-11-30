@@ -708,7 +708,10 @@ class Bore73ReviewedEquivalenceTests(unittest.TestCase):
         reviewed_736 = resolver_module.base.KernelVersion.parse("7.3.6")
         self.assertGreater(score(native, reviewed_736, pattern), score(r2, reviewed_736, pattern))
         self.assertGreater(score(r3, reviewed_736, pattern), score(native, reviewed_736, pattern))
-        unreviewed_kernel = resolver_module.base.KernelVersion.parse("7.3.7")
+        reviewed_737 = resolver_module.base.KernelVersion.parse("7.3.7")
+        self.assertGreater(score(native, reviewed_737, pattern), score(r2, reviewed_737, pattern))
+        self.assertGreater(score(r3, reviewed_737, pattern), score(native, reviewed_737, pattern))
+        unreviewed_kernel = resolver_module.base.KernelVersion.parse("7.3.8")
         self.assertGreater(score(r2, unreviewed_kernel, pattern), score(native, unreviewed_kernel, pattern))
 
     def make_record(self) -> dict:
@@ -722,7 +725,7 @@ class Bore73ReviewedEquivalenceTests(unittest.TestCase):
         }
 
     def test_reviewed_latest_revision_is_locked(self) -> None:
-        for version in ("7.3.3", "7.3.4", "7.3.5", "7.3.6"):
+        for version in ("7.3.3", "7.3.4", "7.3.5", "7.3.6", "7.3.7"):
             kernel = resolver_module.base.KernelVersion.parse(version)
             with tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
@@ -737,6 +740,10 @@ class Bore73ReviewedEquivalenceTests(unittest.TestCase):
                     resolver_module.audit_reviewed_bore_73_equivalence(lock, root, kernel)
                 record = lock["components"]["bore"]
                 self.assertEqual(record["latest_reviewed_revision"]["version"], "7.0.1r2")
+                if version == "7.3.7":
+                    self.assertEqual(record["latest_reviewed_revision"]["reviewed_kernel_commit"], "c75c928bb4af01748aa107d9fb254e7ac79c49a9")
+                else:
+                    self.assertNotIn("reviewed_kernel_commit", record["latest_reviewed_revision"])
                 self.assertEqual(json.loads((root / "patch-lock.json").read_text()), lock)
 
     def test_native_and_latest_sha_changes_fail_closed(self) -> None:
@@ -758,14 +765,14 @@ class Bore73ReviewedEquivalenceTests(unittest.TestCase):
                         {"components": {"bore": record}}, root, kernel
                     )
 
-    def test_reviewed_736_validator_requires_equivalence_metadata(self) -> None:
+    def test_reviewed_737_validator_requires_equivalence_metadata(self) -> None:
         path = ROOT / "scripts/validate-resolved-patches.py"
-        spec = importlib.util.spec_from_file_location("validate_bore_736_lock", path)
+        spec = importlib.util.spec_from_file_location("validate_bore_737_lock", path)
         assert spec and spec.loader
         validator = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(validator)
         record = self.make_record()
-        lock = {"kernel": {"version": "7.3.6"}, "components": {"bore": record}}
+        lock = {"kernel": {"version": "7.3.7"}, "components": {"bore": record}}
         with self.assertRaises(validator.IntegrityError):
             validator.validate_bore_73_revision(lock, "bore", record)
         with tempfile.TemporaryDirectory() as directory:
@@ -777,9 +784,13 @@ class Bore73ReviewedEquivalenceTests(unittest.TestCase):
             ):
                 digest.return_value.hexdigest.return_value = resolver_module.BORE_73_LATEST_R2_SHA256
                 resolver_module.audit_reviewed_bore_73_equivalence(
-                    lock, Path(directory), resolver_module.base.KernelVersion.parse("7.3.6")
+                    lock, Path(directory), resolver_module.base.KernelVersion.parse("7.3.7")
                 )
         validator.validate_bore_73_revision(lock, "bore", record)
+        record["latest_reviewed_revision"]["reviewed_kernel_commit"] = "0" * 40
+        with self.assertRaises(validator.IntegrityError):
+            validator.validate_bore_73_revision(lock, "bore", record)
+        record["latest_reviewed_revision"]["reviewed_kernel_commit"] = "c75c928bb4af01748aa107d9fb254e7ac79c49a9"
         record["latest_reviewed_revision"]["sha256"] = "0" * 64
         with self.assertRaises(validator.IntegrityError):
             validator.validate_bore_73_revision(lock, "bore", record)

@@ -427,6 +427,16 @@ assert_cmdline_token() {
 echo "==> Cloning current upstream Linux source tag $KERNEL_TAG"
 git clone --no-checkout --depth 1 --single-branch --no-tags --branch "$KERNEL_TAG" "$KERNEL_REPO" "$KERNELDIR"
 git -C "$KERNELDIR" checkout --force --detach "$KERNEL_TAG"
+# The BORE 7.3.7 equivalence was reviewed against this exact stable tree.
+# Reject an unexpected tag target before any patch mutates the source.
+if [[ "$KERNEL_TAG" == "v7.3.7" ]]; then
+  actual_kernel_commit="$(git -C "$KERNELDIR" rev-parse HEAD)"
+  if [[ "$actual_kernel_commit" != "c75c928bb4af01748aa107d9fb254e7ac79c49a9" ]]; then
+    echo "Linux v7.3.7 source commit differs from the reviewed BORE target: $actual_kernel_commit" >&2
+    exit 1
+  fi
+  echo "Reviewed Linux v7.3.7 source commit: $actual_kernel_commit"
+fi
 
 fetch_cast_testing_patch
 fetch_bore_source
