@@ -119,34 +119,57 @@ class CastPolicyTests(unittest.TestCase):
                     port.port_linux735(raw, tree, original)
 
 
-    def test_linux736_port_immutability_and_semantics(self):
+    def test_linux73_stable_port_immutability_and_semantics(self):
         with tempfile.TemporaryDirectory() as directory:
             tree = Path(directory)
             (tree / "mm").mkdir()
-            (tree / "Makefile").write_text("VERSION = 7\nPATCHLEVEL = 3\nSUBLEVEL = 6\n")
-            original = "\n".join(old for _name, old, _new in port.CAST_736_CONTEXTS)
-            for name, _old, new in port.CAST_736_CONTEXTS:
+            (tree / "Makefile").write_text("VERSION = 7\nPATCHLEVEL = 3\nSUBLEVEL = 7\nEXTRAVERSION =\n")
+            original = "\n".join(old for _name, old, _new in port.CAST_73_STABLE_CONTEXTS)
+            original += "\n+\tlru_cast_reparent(child_lruvec, parent_lruvec);\n"
+            for name, _old, new in port.CAST_73_STABLE_CONTEXTS:
                 preimage = "\n".join(line[1:] for line in new.split("\n") if line.startswith(" "))
                 (tree / name).write_text(preimage + "\n")
             sample = b"official-v0.3.0-fixture"
             with self.assertRaisesRegex(RuntimeError, "source SHA differs"):
-                port.port_linux736(sample, tree, original)
-            with mock.patch.object(port, "CAST_736_SHA256", port.hashlib.sha256(sample).hexdigest()):
-                adapted = port.port_linux736(sample, tree, original)
+                port.port_linux73_stable(sample, tree, original, "7.3.7")
+            with mock.patch.object(port, "CAST_73_STABLE_SHA256", port.hashlib.sha256(sample).hexdigest()):
+                adapted = port.port_linux73_stable(sample, tree, original, "7.3.7")
                 self.assertIn("pte_present(pteval)", adapted)
                 self.assertIn("bool young = false", adapted)
                 self.assertIn("Release invalidate_lock", adapted)
                 self.assertIn("lru_cast_look_around", adapted)
+                self.assertIn("lru_cast_reparent(child_lruvec, parent_lruvec);", adapted)
                 (tree / "mm/rmap.c").write_text("drift")
                 with self.assertRaisesRegex(RuntimeError, "source preimage changed"):
-                    port.port_linux736(sample, tree, original)
-                preimage = "\n".join(line[1:] for line in port.CAST_736_CONTEXTS[1][2].split("\n") if line.startswith(" "))
+                    port.port_linux73_stable(sample, tree, original, "7.3.7")
+                preimage = "\n".join(line[1:] for line in port.CAST_73_STABLE_CONTEXTS[1][2].split("\n") if line.startswith(" "))
                 (tree / "mm/rmap.c").write_text(preimage)
                 with self.assertRaisesRegex(RuntimeError, "official patch preimage changed"):
-                    port.port_linux736(sample, tree, original.replace("lru_cast_look_around", "tampered_look_around"))
-                (tree / "Makefile").write_text("VERSION = 7\nPATCHLEVEL = 3\nSUBLEVEL = 7\n")
+                    port.port_linux73_stable(sample, tree, original.replace("lru_cast_look_around", "tampered_look_around"), "7.3.7")
+                # Identity still has to match the real source, even within 7.3.
                 with self.assertRaisesRegex(RuntimeError, "source version mismatch"):
-                    port.port_linux736(sample, tree, original)
+                    port.port_linux73_stable(sample, tree, original, "7.3.8")
+
+    def test_linux73_stable_context_adapter_has_no_patchlevel_allowlist(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tree = Path(directory)
+            (tree / "mm").mkdir()
+            original = "\n".join(old for _name, old, _new in port.CAST_73_STABLE_CONTEXTS)
+            for name, _old, new in port.CAST_73_STABLE_CONTEXTS:
+                (tree / name).write_text("\n".join(line[1:] for line in new.split("\n") if line.startswith(" ")))
+            sample = b"authenticated-cast-fixture"
+            with mock.patch.object(port, "CAST_73_STABLE_SHA256", port.hashlib.sha256(sample).hexdigest()):
+                for version, sublevel in (("7.3", 0), ("7.3.6", 6), ("7.3.7", 7), ("7.3.10", 10), ("7.3.99", 99)):
+                    with self.subTest(version=version):
+                        (tree / "Makefile").write_text(f"VERSION = 7\nPATCHLEVEL = 3\nSUBLEVEL = {sublevel}\nEXTRAVERSION =\n")
+                        adapted = port.port_linux73_stable(sample, tree, original, version)
+                        self.assertIn("lru_cast_enabled() && pvmw.pte && pte_present(pteval)", adapted)
+                for version in ("7.3-rc7", "7.3.7-rc1", "7.4.7", "7.30.7"):
+                    with self.subTest(version=version), self.assertRaisesRegex(RuntimeError, "stable Linux 7.3 target"):
+                        port.port_linux73_stable(sample, tree, original, version)
+                (tree / "Makefile").write_text("VERSION = 7\nPATCHLEVEL = 3\nSUBLEVEL = 0\nEXTRAVERSION = -rc7\n")
+                with self.assertRaisesRegex(RuntimeError, "stable final release"):
+                    port.port_linux73_stable(sample, tree, original, "7.3")
 
     def test_linux74_port_is_immutable_and_fail_closed(self):
         with tempfile.TemporaryDirectory() as directory:

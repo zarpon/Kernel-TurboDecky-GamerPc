@@ -241,9 +241,9 @@ apply_bore_patch() {
   local file="$1"
 
   echo "==> Applying upstream BORE $BORE_PORT_VERSION for Linux $KERNEL_VERSION"
-  if patch --batch --forward --strip=1 --dry-run < "$file" \
+  if patch --batch --forward --fuzz=0 --strip=1 --dry-run < "$file" \
       > "$LOGDIR/01-bore.dry-run.log" 2>&1; then
-    patch --batch --forward --strip=1 < "$file" \
+    patch --batch --forward --fuzz=0 --strip=1 < "$file" \
       | tee "$LOGDIR/01-bore.apply.log"
   else
     cat "$LOGDIR/01-bore.dry-run.log"
@@ -268,9 +268,9 @@ apply_bore_sched_ext_coexistence_fix() {
   local file="$1"
 
   echo "==> Applying the reviewed BORE sched_ext coexistence fix"
-  if patch --batch --forward --strip=1 --dry-run < "$file" \
+  if patch --batch --forward --fuzz=0 --strip=1 --dry-run < "$file" \
       > "$LOGDIR/01-bore-sched-ext.dry-run.log" 2>&1; then
-    patch --batch --forward --strip=1 < "$file" \
+    patch --batch --forward --fuzz=0 --strip=1 < "$file" \
       | tee "$LOGDIR/01-bore-sched-ext.apply.log"
   else
     cat "$LOGDIR/01-bore-sched-ext.dry-run.log"
