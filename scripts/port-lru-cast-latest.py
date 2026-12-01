@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Prepare current CAST bytes, trying the unmodified patch before any port.
 
-Only the reviewed mm/folio.c kvm_types.h include-context change is adapted.
-Unknown API changes fail git apply --check and require a reviewed port; no
-older release or partially applied kernel tree is accepted.
+Adapt only reviewed include and stable-series contexts. Authenticate the
+upstream bytes and target preimages before adapting stable Linux 7.3; unknown
+API changes still fail git apply --check. No older release or partially
+applied kernel tree is accepted.
 """
 from __future__ import annotations
 
@@ -158,30 +159,37 @@ def port_linux735(source: bytes, tree: Path, patch: str) -> str:
     return patch
 
 
-# Reviewed CAST 0.3.0 port: official linux7.3-rc7 -> Linux v7.3.6.
+# Reviewed CAST 0.3.0 contexts: official linux7.3-rc7 -> stable Linux 7.3.
 # Upstream firelzrd/lru_cast c2aed944f2b7ca9fdf6ab549eccdf5b5f4f64812
-# Target gregkh/linux tag v7.3.6 commit 1a0388846138eda9f6eb4258ff227a223afc2f52
-CAST_736_SHA256 = "962359849dfbe6a7a67120cbeb2137d583e3d620b3e40f0bf4f4f161fc17010c"
-CAST_736_CONTEXTS = (
+# Verified on v7.3.6 and v7.3.7. Later stable patchlevels must retain these
+# exact preimages and accept the complete adapted patch without fuzz.
+CAST_73_STABLE_SHA256 = "962359849dfbe6a7a67120cbeb2137d583e3d620b3e40f0bf4f4f161fc17010c"
+CAST_73_STABLE_CONTEXTS = (
     ("mm/filemap.c", " \t * re-find the vma and come back and find our hopefully still populated\n \t * page.\n \t */", " \t * With fpin set, the fault lock was already dropped. Otherwise it is\n \t * still held. Release invalidate_lock before dropping either protection.\n \t */"),
     ("mm/rmap.c", " \t\tif (lru_gen_enabled() && !lru_gen_switching() && pvmw.pte) {\n \t\t\tif (lru_gen_look_around(&pvmw, nr))\n \t\t\t\treferenced++;\n+\t\t} else if (lru_cast_enabled() && pvmw.pte) {\n+\t\t\tif (lru_cast_look_around(&pvmw))\n+\t\t\t\treferenced++;\n \t\t} else if (pvmw.pte) {\n \t\t\tif (clear_flush_young_ptes_notify(vma, address, pvmw.pte, nr))\n \t\t\t\treferenced++;\n", " \t\tif (lru_gen_enabled() && !lru_gen_switching() && pvmw.pte &&\n \t\t    pte_present(pteval)) {\n \t\t\tif (lru_gen_look_around(&pvmw, nr))\n \t\t\t\treferenced++;\n+\t\t} else if (lru_cast_enabled() && pvmw.pte && pte_present(pteval)) {\n+\t\t\tif (lru_cast_look_around(&pvmw))\n+\t\t\t\treferenced++;\n \t\t} else if (pvmw.pte) {\n \t\t\tbool young = false;\n"),
 )
 
 
-def port_linux736(source: bytes, tree: Path, patch: str) -> str:
-    if hashlib.sha256(source).hexdigest() != CAST_736_SHA256:
-        raise RuntimeError("latest CAST requires a reviewed kernel API port: CAST 7.3.6 upstream source SHA differs from reviewed v0.3.0")
+def port_linux73_stable(source: bytes, tree: Path, patch: str, kernel_version: str) -> str:
+    if hashlib.sha256(source).hexdigest() != CAST_73_STABLE_SHA256:
+        raise RuntimeError("latest CAST requires a reviewed kernel API port: CAST 7.3 stable upstream source SHA differs from reviewed v0.3.0")
+    version = re.fullmatch(r"7\.3(?:\.(\d+))?", kernel_version)
+    if version is None:
+        raise RuntimeError("CAST context adapter requires a stable Linux 7.3 target")
     makefile = (tree / "Makefile").read_text(encoding="utf-8")
-    for key, number in (("VERSION", 7), ("PATCHLEVEL", 3), ("SUBLEVEL", 6)):
+    sublevel = int(version.group(1) or 0)
+    for key, number in (("VERSION", 7), ("PATCHLEVEL", 3), ("SUBLEVEL", sublevel)):
         if not re.search(rf"^{key}\s*=\s*{number}\s*$", makefile, re.MULTILINE):
-            raise RuntimeError(f"CAST 7.3.6 source version mismatch: {key}")
-    for name, old, new in CAST_736_CONTEXTS:
+            raise RuntimeError(f"CAST {kernel_version} source version mismatch: {key}")
+    if not re.search(r"^EXTRAVERSION[ \t]*=[ \t]*$", makefile, re.MULTILINE):
+        raise RuntimeError("CAST source version mismatch: expected a stable final release")
+    for name, old, new in CAST_73_STABLE_CONTEXTS:
         target = (tree / name).read_text(encoding="utf-8")
         preimage = "\n".join(line[1:] for line in new.split("\n") if line.startswith(" "))
         if target.count(preimage) != 1:
-            raise RuntimeError(f"CAST 7.3.6 source preimage changed: {name}")
+            raise RuntimeError(f"CAST {kernel_version} source preimage changed: {name}")
         if patch.count(old) != 1:
-            raise RuntimeError(f"CAST 7.3.6 official patch preimage changed: {name}")
+            raise RuntimeError(f"CAST {kernel_version} official patch preimage changed: {name}")
         patch = patch.replace(old, new, 1)
     return patch
 
@@ -236,16 +244,17 @@ def prepare(source: Path, output: Path, tree: Path) -> str:
         except RuntimeError:
             output.unlink(missing_ok=True)
             raise
-    if os.environ.get("KERNEL_VERSION") == "7.3.6":
+    kernel_version = os.environ.get("KERNEL_VERSION", "")
+    if re.fullmatch(r"7\.3(?:\.\d+)?", kernel_version):
         try:
-            prepared = port_linux736(data, tree, output.read_text(encoding="utf-8"))
+            prepared = port_linux73_stable(data, tree, output.read_text(encoding="utf-8"), kernel_version)
             output.write_text(prepared, encoding="utf-8", newline="\n")
             reviewed = subprocess.run(
                 ["git", "-C", str(tree), "apply", "--recount", "--check", str(output.resolve())],
                 text=True, capture_output=True,
             )
             if reviewed.returncode == 0:
-                return "reviewed-locked-cast-7.3.6-v0.3.0"
+                return f"reviewed-locked-cast-{kernel_version}-v0.3.0"
             detail = reviewed.stderr
         except (RuntimeError, OSError):
             output.unlink(missing_ok=True)

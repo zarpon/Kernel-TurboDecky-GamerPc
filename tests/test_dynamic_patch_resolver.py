@@ -689,27 +689,77 @@ class RewriterTests(unittest.TestCase):
 
 
 class Bore73ReviewedEquivalenceTests(unittest.TestCase):
-    def test_reviewed_native_beats_r2_at_reviewed_73_patchlevels(self) -> None:
-        kernel = resolver_module.base.KernelVersion.parse("7.3.3")
+    STABLE_TARGETS = ("7.3", "7.3.0", "7.3.3", "7.3.4", "7.3.5", "7.3.6", "7.3.7", "7.3.10", "7.3.99")
+    OTHER_TARGETS = ("7.3-rc1", "7.3-rc8", "7.2.7", "7.4.1", "7.30.7", "8.3.7")
+
+    def test_reviewed_native_beats_r2_for_the_stable_series_but_not_newer_bore(self) -> None:
         config = json.loads((ROOT / "config/patch-sources.json").read_text(encoding="utf-8"))
         pattern = config["components"]["bore"]["project_version_regex"]
         native = resolver_module.BORE_73_EQUIVALENT_NATIVE_PATH
         r2 = resolver_module.BORE_73_LATEST_R2_PATH
-        r3 = r2.replace("7.0.1r2", "7.0.1r3")
         score = resolver_module.latest_first_candidate_score
-        self.assertGreater(score(native, kernel, pattern), score(r2, kernel, pattern))
-        self.assertGreater(score(r3, kernel, pattern), score(native, kernel, pattern))
-        newer_kernel = resolver_module.base.KernelVersion.parse("7.3.4")
-        self.assertGreater(score(native, newer_kernel, pattern), score(r2, newer_kernel, pattern))
-        self.assertGreater(score(r3, newer_kernel, pattern), score(native, newer_kernel, pattern))
-        reviewed_735 = resolver_module.base.KernelVersion.parse("7.3.5")
-        self.assertGreater(score(native, reviewed_735, pattern), score(r2, reviewed_735, pattern))
-        self.assertGreater(score(r3, reviewed_735, pattern), score(native, reviewed_735, pattern))
-        reviewed_736 = resolver_module.base.KernelVersion.parse("7.3.6")
-        self.assertGreater(score(native, reviewed_736, pattern), score(r2, reviewed_736, pattern))
-        self.assertGreater(score(r3, reviewed_736, pattern), score(native, reviewed_736, pattern))
-        unreviewed_kernel = resolver_module.base.KernelVersion.parse("7.3.7")
-        self.assertGreater(score(r2, unreviewed_kernel, pattern), score(native, unreviewed_kernel, pattern))
+        for version in self.STABLE_TARGETS:
+            with self.subTest(kernel=version):
+                kernel = resolver_module.base.KernelVersion.parse(version)
+                self.assertGreater(score(native, kernel, pattern), score(r2, kernel, pattern))
+                for newer in ("7.0.1r3", "7.0.2"):
+                    self.assertGreater(
+                        score(r2.replace("7.0.1r2", newer), kernel, pattern),
+                        score(native, kernel, pattern),
+                    )
+
+    def test_rcs_and_other_series_do_not_receive_the_revision_equivalence(self) -> None:
+        config = json.loads((ROOT / "config/patch-sources.json").read_text(encoding="utf-8"))
+        pattern = config["components"]["bore"]["project_version_regex"]
+        native = resolver_module.BORE_73_EQUIVALENT_NATIVE_PATH
+        r2 = resolver_module.BORE_73_LATEST_R2_PATH
+        for version in self.OTHER_TARGETS:
+            with self.subTest(kernel=version), tempfile.TemporaryDirectory() as directory:
+                kernel = resolver_module.base.KernelVersion.parse(version)
+                self.assertGreater(
+                    resolver_module.latest_first_candidate_score(r2, kernel, pattern),
+                    resolver_module.latest_first_candidate_score(native, kernel, pattern),
+                )
+                lock = {"components": {"bore": self.make_record()}}
+                with mock.patch.object(resolver_module.base, "read_git_blob") as read_blob:
+                    resolver_module.audit_reviewed_bore_73_equivalence(lock, Path(directory), kernel)
+                read_blob.assert_not_called()
+                self.assertNotIn("latest_reviewed_revision", lock["components"]["bore"])
+
+    def test_real_git_resolution_selects_native_without_hiding_newer_releases(self) -> None:
+        native_path = resolver_module.BORE_73_EQUIVALENT_NATIVE_PATH
+        r2_path = resolver_module.BORE_73_LATEST_R2_PATH
+        native_data = patch("linux7.3-rc2-bore-7.0.1", "kernel/sched/bore")
+        r2_data = patch("linux7.2-rc1-bore-7.0.1r2", "kernel/sched/bore")
+        for newer in (None, "7.0.1r3", "7.0.2"):
+            with self.subTest(newer=newer), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                files = {native_path: native_data, r2_path: r2_data}
+                if newer:
+                    files[r2_path.replace("7.0.1r2", newer)] = patch(
+                        f"linux7.2-rc1-bore-{newer}", "kernel/sched/bore"
+                    )
+                init_repo(root / "repo", files)
+                spec = json.loads((ROOT / "config/patch-sources.json").read_text())["components"]["bore"]
+                spec.update(repo=str(root / "repo"), required_markers=["kernel/sched/bore.c"])
+                kernel = resolver_module.KernelVersion.parse("7.3.7")
+                with (
+                    mock.patch.object(resolver_module, "BORE_73_EQUIVALENT_NATIVE_SHA256", hashlib.sha256(native_data.encode()).hexdigest()),
+                    mock.patch.object(resolver_module, "BORE_73_LATEST_R2_SHA256", hashlib.sha256(r2_data.encode()).hexdigest()),
+                ):
+                    lock = resolver_module.resolve({"components": {"bore": spec}}, root / "resolved", kernel, "7.3")
+                    resolver_module.audit_reviewed_bore_73_equivalence(lock, root / "resolved", kernel)
+                record = lock["components"]["bore"]
+                self.assertEqual(record["latest_upstream_version"], newer or "7.0.1r2")
+                self.assertEqual(record["project_version"], newer or "7.0.1")
+                if newer:
+                    self.assertEqual(record["selection"], "fallback")
+                    self.assertNotIn("latest_reviewed_revision", record)
+                else:
+                    self.assertEqual(record["selection"], "exact")
+                    self.assertEqual(record["selected_path"], native_path)
+                    self.assertEqual(record["latest_reviewed_revision"]["commit"], record["commit"])
+                    self.assertEqual(record["latest_reviewed_revision"]["version"], "7.0.1r2")
 
     def make_record(self) -> dict:
         return {
@@ -722,9 +772,9 @@ class Bore73ReviewedEquivalenceTests(unittest.TestCase):
         }
 
     def test_reviewed_latest_revision_is_locked(self) -> None:
-        for version in ("7.3.3", "7.3.4", "7.3.5", "7.3.6"):
+        for version in self.STABLE_TARGETS:
             kernel = resolver_module.base.KernelVersion.parse(version)
-            with tempfile.TemporaryDirectory() as directory:
+            with self.subTest(kernel=version), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 lock = {"kernel": {"version": version}, "components": {"bore": self.make_record()}}
                 with (
@@ -740,49 +790,73 @@ class Bore73ReviewedEquivalenceTests(unittest.TestCase):
                 self.assertEqual(json.loads((root / "patch-lock.json").read_text()), lock)
 
     def test_native_and_latest_sha_changes_fail_closed(self) -> None:
-        kernel = resolver_module.base.KernelVersion.parse("7.3.5")
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            record = self.make_record()
-            record["sha256"] = "0" * 64
-            with self.assertRaisesRegex(resolver_module.base.ResolverError, "native source changed"):
-                resolver_module.audit_reviewed_bore_73_equivalence(
-                    {"components": {"bore": record}}, root, kernel
-                )
-            record["sha256"] = resolver_module.BORE_73_EQUIVALENT_NATIVE_SHA256
-            with mock.patch.object(resolver_module.base, "read_git_blob", return_value=(
-                b"tampered", resolver_module.BORE_73_LATEST_R2_PATH
-            )):
-                with self.assertRaisesRegex(resolver_module.base.ResolverError, "upstream source changed"):
+        for version in ("7.3.7", "7.3.10", "7.3.99"):
+            kernel = resolver_module.base.KernelVersion.parse(version)
+            with self.subTest(kernel=version), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                record = self.make_record()
+                record["sha256"] = "0" * 64
+                with self.assertRaisesRegex(resolver_module.base.ResolverError, "native source changed"):
                     resolver_module.audit_reviewed_bore_73_equivalence(
                         {"components": {"bore": record}}, root, kernel
                     )
+                record["sha256"] = resolver_module.BORE_73_EQUIVALENT_NATIVE_SHA256
+                with mock.patch.object(resolver_module.base, "read_git_blob", return_value=(
+                    b"tampered", resolver_module.BORE_73_LATEST_R2_PATH
+                )):
+                    with self.assertRaisesRegex(resolver_module.base.ResolverError, "upstream source changed"):
+                        resolver_module.audit_reviewed_bore_73_equivalence(
+                            {"components": {"bore": record}}, root, kernel
+                        )
 
-    def test_reviewed_736_validator_requires_equivalence_metadata(self) -> None:
-        path = ROOT / "scripts/validate-resolved-patches.py"
-        spec = importlib.util.spec_from_file_location("validate_bore_736_lock", path)
-        assert spec and spec.loader
-        validator = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(validator)
-        record = self.make_record()
-        lock = {"kernel": {"version": "7.3.6"}, "components": {"bore": record}}
-        with self.assertRaises(validator.IntegrityError):
-            validator.validate_bore_73_revision(lock, "bore", record)
+    def test_latest_revision_must_come_from_its_locked_git_path(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
+            record = self.make_record()
             with (
-                mock.patch.object(resolver_module.base, "read_git_blob", return_value=(
-                    b"fixture-r2", resolver_module.BORE_73_LATEST_R2_PATH
-                )),
+                mock.patch.object(resolver_module.base, "read_git_blob", return_value=(b"fixture-r2", "unrelated.patch")),
                 mock.patch.object(resolver_module.hashlib, "sha256") as digest,
             ):
                 digest.return_value.hexdigest.return_value = resolver_module.BORE_73_LATEST_R2_SHA256
-                resolver_module.audit_reviewed_bore_73_equivalence(
-                    lock, Path(directory), resolver_module.base.KernelVersion.parse("7.3.6")
-                )
-        validator.validate_bore_73_revision(lock, "bore", record)
-        record["latest_reviewed_revision"]["sha256"] = "0" * 64
-        with self.assertRaises(validator.IntegrityError):
-            validator.validate_bore_73_revision(lock, "bore", record)
+                with self.assertRaisesRegex(resolver_module.base.ResolverError, "upstream source changed"):
+                    resolver_module.audit_reviewed_bore_73_equivalence(
+                        {"components": {"bore": record}}, Path(directory),
+                        resolver_module.KernelVersion.parse("7.3.7"),
+                    )
+
+    def test_stable_series_validator_requires_equivalence_metadata(self) -> None:
+        path = ROOT / "scripts/validate-resolved-patches.py"
+        spec = importlib.util.spec_from_file_location("validate_bore_stable_series_lock", path)
+        assert spec and spec.loader
+        validator = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(validator)
+        for version in self.STABLE_TARGETS:
+            with self.subTest(kernel=version), tempfile.TemporaryDirectory() as directory:
+                record = self.make_record()
+                lock = {"kernel": {"version": version}, "components": {"bore": record}}
+                with self.assertRaises(validator.IntegrityError):
+                    validator.validate_bore_73_revision(lock, "bore", record)
+                with (
+                    mock.patch.object(resolver_module.base, "read_git_blob", return_value=(
+                        b"fixture-r2", resolver_module.BORE_73_LATEST_R2_PATH
+                    )),
+                    mock.patch.object(resolver_module.hashlib, "sha256") as digest,
+                ):
+                    digest.return_value.hexdigest.return_value = resolver_module.BORE_73_LATEST_R2_SHA256
+                    resolver_module.audit_reviewed_bore_73_equivalence(
+                        lock, Path(directory), resolver_module.base.KernelVersion.parse(version)
+                    )
+                validator.validate_bore_73_revision(lock, "bore", record)
+                # Materialization may replace commit with a local snapshot; the
+                # equivalence must keep its original immutable upstream commit.
+                record["upstream_commit"] = record["commit"]
+                record["commit"] = "b" * 40
+                validator.validate_bore_73_revision(lock, "bore", record)
+                for field, value in (("sha256", "0" * 64), ("commit", "b" * 40), ("selected_path", "unrelated.patch")):
+                    original = record["latest_reviewed_revision"][field]
+                    record["latest_reviewed_revision"][field] = value
+                    with self.subTest(field=field), self.assertRaises(validator.IntegrityError):
+                        validator.validate_bore_73_revision(lock, "bore", record)
+                    record["latest_reviewed_revision"][field] = original
 
 
 if __name__ == "__main__":

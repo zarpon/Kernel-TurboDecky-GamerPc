@@ -4,9 +4,12 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,7 +30,8 @@ finalizer = load_module("finalize_bore_stable_port", FINALIZER_PATH)
 
 class BoreStableFinalizerTests(unittest.TestCase):
     def make_lock(
-        self, directory: Path
+        self, directory: Path, *, kernel_version: str = "7.1.5",
+        source_target: str = "7.1.5", project_version: str = "6.8.0",
     ) -> tuple[Path, dict[str, object], dict[str, object]]:
         resolved = directory / ".resolved-patches"
         patch = resolved / "files/01-bore.patch"
@@ -35,9 +39,9 @@ class BoreStableFinalizerTests(unittest.TestCase):
         patch.parent.mkdir(parents=True)
         data = (
             "From 1 Mon Sep 17 00:00:00 2001\n"
-            "Subject: [PATCH] linux7.1.5-bore-6.8.0\n\n"
+            f"Subject: [PATCH] linux{source_target}-bore-{project_version}\n\n"
             "diff --git a/kernel/sched/bore.c b/kernel/sched/bore.c\n"
-            "+#define SCHED_BORE_VERSION  \"6.8.0\"\n"
+            f'+#define SCHED_BORE_VERSION  "{project_version}"\n'
             "+sched_bore\n"
         ).encode()
         patch.write_bytes(data)
@@ -60,8 +64,8 @@ class BoreStableFinalizerTests(unittest.TestCase):
         record: dict[str, object] = {
             "kind": "git_patch",
             "selection": "exact",
-            "kernel_target": "7.1.5",
-            "project_version": "6.8.0",
+            "kernel_target": source_target,
+            "project_version": project_version,
             "output": "files/01-bore.patch",
             "sha256": hashlib.sha256(data).hexdigest(),
             "size": len(data),
@@ -75,7 +79,7 @@ class BoreStableFinalizerTests(unittest.TestCase):
         }
         lock = {
             "schema": 1,
-            "kernel": {"version": "7.1.5", "series": "7.1"},
+            "kernel": {"version": kernel_version, "series": ".".join(kernel_version.split(".")[:2])},
             "components": {
                 "bore": record,
                 "bore_sched_ext_coexistence": sched_ext_record,
@@ -84,6 +88,23 @@ class BoreStableFinalizerTests(unittest.TestCase):
         lock_path = resolved / "patch-lock.json"
         lock_path.write_text(json.dumps(lock), encoding="utf-8")
         return lock_path, record, sched_ext_record
+
+    def make_core(self, root: Path) -> Path:
+        core = root / "build-core.sh"
+        core.write_text(
+            'BORE_PATCH="$PATCHDIR/01-bore-current-port.patch"\n'
+            'BORE_PORT_VERSION="__DYNAMIC_PATCH_LOCK_REQUIRED__"\n'
+            'BORE_PORT_UPSTREAM_SHA256="__DYNAMIC_PATCH_LOCK_REQUIRED__"\n'
+            'BORE_SCHED_EXT_PORT_UPSTREAM_SHA256="__DYNAMIC_PATCH_LOCK_REQUIRED__"\n'
+            'BORE_SCHED_EXT_PATCH="$PATCHDIR/01-bore-sched-ext-current-port.patch"\n'
+            'grep -Fq "SCHED_BORE_VERSION  \\\"$BORE_PORT_VERSION\\\"" "$BORE_UPSTREAM_PATCH"\n'
+            'grep -Fq "Subject: [PATCH] linux${KERNEL_VERSION}-bore-${BORE_PORT_VERSION}" "$BORE_PATCH"\n'
+            'grep -Fq "Subject: [PATCH] sched: adapt locked sched-ext coexistence fix to Linux $KERNEL_VERSION" "$BORE_SCHED_EXT_PATCH"\n'
+            'echo "==> Applying upstream BORE $BORE_PORT_VERSION for Linux $KERNEL_VERSION"\n'
+            'echo "==> BORE $BORE_PORT_VERSION Linux port applied successfully"\n',
+            encoding="utf-8",
+        )
+        return core
 
     def test_exact_locked_patch_is_validated(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -124,6 +145,76 @@ class BoreStableFinalizerTests(unittest.TestCase):
             with self.assertRaisesRegex(finalizer.FinalizeError, "no exact BORE source"):
                 finalizer.load_locked_bore(lock_path, "7.1.5")
 
+    def test_finalizer_prepares_future_stable_targets_without_altering_bore_hunks(self) -> None:
+        for target in ("7.3.7", "7.3.10", "7.3.99"):
+            with self.subTest(kernel=target), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                lock_path, record, _sched_ext = self.make_lock(
+                    root, kernel_version=target, source_target="7.3-rc2", project_version="7.0.1",
+                )
+                source = lock_path.parent / str(record["output"])
+                original = source.read_bytes()
+                core = self.make_core(root)
+                with (
+                    mock.patch.object(finalizer._base, "ROOT", root),
+                    mock.patch.object(finalizer._base, "LOCK_PATH", lock_path),
+                    mock.patch.dict(os.environ, {"KERNEL_VERSION": target}),
+                    mock.patch.object(sys, "argv", [str(FINALIZER_PATH), str(core)]),
+                ):
+                    finalizer._base.main()
+                updated = json.loads(lock_path.read_text())
+                port = updated["components"]["bore"]["compatibility_port"]
+                prepared = (lock_path.parent / port["output"]).read_bytes()
+                self.assertEqual(source.read_bytes(), original)
+                self.assertEqual(port["source_sha256"], record["sha256"])
+                self.assertEqual(port["sha256"], hashlib.sha256(prepared).hexdigest())
+                self.assertEqual(port["size"], len(prepared))
+                self.assertEqual(port["kernel_target"], target)
+                self.assertEqual(port["source_kernel_target"], "7.3-rc2")
+                self.assertEqual(
+                    prepared.replace(
+                        f"Subject: [PATCH] linux{target}-bore-7.0.1".encode(),
+                        b"Subject: [PATCH] linux7.3-rc2-bore-7.0.1", 1,
+                    ),
+                    original,
+                )
+                self.assertIn(f'BORE_PATCH="$RESOLVED_PATCH_ROOT/{port["output"]}"', core.read_text())
+                self.assertIn(f'BORE_PORT_UPSTREAM_SHA256="{record["sha256"]}"', core.read_text())
+                sched_ext = updated["components"]["bore_sched_ext_coexistence"]["compatibility_port"]
+                self.assertEqual(sched_ext["adapter"], "linux7.3-sched-ext-reweight-task-fair")
+                self.assertIn(
+                    "reweight_task_fair(task_rq(p), p, &lw);",
+                    (lock_path.parent / sched_ext["output"]).read_text(),
+                )
+
+    def test_linux72_source_cannot_bypass_the_linux73_series_check(self) -> None:
+        for selection in ("fallback", "exact"):
+            with self.subTest(selection=selection), tempfile.TemporaryDirectory() as directory:
+                lock_path, record, _sched_ext = self.make_lock(
+                    Path(directory), kernel_version="7.3.7", source_target="7.2-rc1", project_version="7.0.1r2",
+                )
+                lock = json.loads(lock_path.read_text())
+                lock["components"]["bore"]["selection"] = selection
+                lock_path.write_text(json.dumps(lock))
+                original_lock = lock_path.read_bytes()
+                source = lock_path.parent / str(record["output"])
+                original_source = source.read_bytes()
+                reason = "no exact BORE source" if selection == "fallback" else "target mismatch"
+                with self.assertRaisesRegex(finalizer.FinalizeError, reason):
+                    finalizer.load_locked_bore(lock_path, "7.3.7")
+                self.assertEqual(lock_path.read_bytes(), original_lock)
+                self.assertEqual(source.read_bytes(), original_source)
+
+    def test_future_stable_target_still_authenticates_source_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            lock_path, record, _sched_ext = self.make_lock(
+                Path(directory), kernel_version="7.3.7", source_target="7.3-rc2", project_version="7.0.1",
+            )
+            source = lock_path.parent / str(record["output"])
+            source.write_bytes(source.read_bytes().replace(b"+sched_bore", b"+sched_fake"))
+            with self.assertRaisesRegex(finalizer.FinalizeError, "SHA-256 no longer matches"):
+                finalizer.load_locked_bore(lock_path, "7.3.7")
+
     def test_final_rewrite_uses_locked_upstream_patch(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -132,20 +223,7 @@ class BoreStableFinalizerTests(unittest.TestCase):
             sched_ext_port = finalizer.materialize_sched_ext_port(
                 lock_path, sched_ext_record, upstream, "7.1.5"
             )
-            core = root / "build-core.sh"
-            core.write_text(
-                'BORE_PATCH="$PATCHDIR/01-bore-current-port.patch"\n'
-                'BORE_PORT_VERSION="__DYNAMIC_PATCH_LOCK_REQUIRED__"\n'
-                'BORE_PORT_UPSTREAM_SHA256="__DYNAMIC_PATCH_LOCK_REQUIRED__"\n'
-                'BORE_SCHED_EXT_PORT_UPSTREAM_SHA256="__DYNAMIC_PATCH_LOCK_REQUIRED__"\n'
-                'BORE_SCHED_EXT_PATCH="$PATCHDIR/01-bore-sched-ext-current-port.patch"\n'
-                'grep -Fq "SCHED_BORE_VERSION  \\\"$BORE_PORT_VERSION\\\"" "$BORE_UPSTREAM_PATCH"\n'
-                'grep -Fq "Subject: [PATCH] linux${KERNEL_VERSION}-bore-${BORE_PORT_VERSION}" "$BORE_PATCH"\n'
-                'grep -Fq "Subject: [PATCH] sched: adapt locked sched-ext coexistence fix to Linux $KERNEL_VERSION" "$BORE_SCHED_EXT_PATCH"\n'
-                'echo "==> Applying upstream BORE $BORE_PORT_VERSION for Linux $KERNEL_VERSION"\n'
-                'echo "==> BORE $BORE_PORT_VERSION Linux port applied successfully"\n',
-                encoding="utf-8",
-            )
+            core = self.make_core(root)
             finalizer.rewrite_core(core, record, sched_ext_record, sched_ext_port, "7.1.5")
             result = core.read_text(encoding="utf-8")
             self.assertIn('BORE_PATCH="$RESOLVED_PATCH_ROOT/files/01-bore.patch"', result)

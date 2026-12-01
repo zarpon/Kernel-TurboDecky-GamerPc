@@ -117,8 +117,10 @@ def candidate_release_key(
     release = upstream_release_key(version)
     # Upstream 7.0.1r2 removes only localversion/setlocalversion from
     # Linux 7.2; the authenticated 7.3 native variant already omits them.
-    # Both upstream byte hashes must match before this exception can build.
-    if kernel.text in ("7.3.3", "7.3.4", "7.3.5", "7.3.6") and path == BORE_73_EQUIVALENT_NATIVE_PATH:
+    # This is a property of those two upstream patches, not of a Linux
+    # patchlevel. Both hashes are authenticated below for every stable 7.3
+    # target; actual target compatibility is checked when applying/building.
+    if re.fullmatch(r"7\.3(?:\.\d+)?", kernel.text) and path == BORE_73_EQUIVALENT_NATIVE_PATH:
         release = upstream_release_key("7.0.1r2")
     return release
 
@@ -225,7 +227,7 @@ def audit_reviewed_bore_73_equivalence(
     lock: dict[str, Any], output_dir: Path, kernel: Any,
 ) -> None:
     """Prove a locked r2 source exists before selecting its native 7.3 equivalent."""
-    if kernel.text not in ("7.3.3", "7.3.4", "7.3.5", "7.3.6"):
+    if not re.fullmatch(r"7\.3(?:\.\d+)?", kernel.text):
         return
     record = lock["components"]["bore"]
     if record.get("selected_path") != BORE_73_EQUIVALENT_NATIVE_PATH:
