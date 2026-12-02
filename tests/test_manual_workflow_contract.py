@@ -78,8 +78,8 @@ class ManualWorkflowContractTests(unittest.TestCase):
         wrapper = (ROOT / "scripts/build-kernelnote.sh").read_text(encoding="utf-8")
         source_tokens = (
             '  "amd_pstate=passive"\n'
-            '  "zswap.compressor=zstd"\n'
-            '  "zswap.max_pool_percent=35"\n'
+            '  "zswap.compressor=lz4"\n'
+            '  "zswap.max_pool_percent=40"\n'
         )
         self.assertEqual(wrapper.count(source_tokens), 2)
         self.assertIn(source_tokens, BUILD_CORE)
