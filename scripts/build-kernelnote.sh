@@ -78,8 +78,8 @@ replace_once(
   "nowatchdog"
   "intel_pstate=passive"
   "amd_pstate=passive"
-  "zswap.compressor=zstd"
-  "zswap.max_pool_percent=35"
+  "zswap.compressor=lz4"
+  "zswap.max_pool_percent=40"
 )
 ''',
     '''KERNEL_DEFAULT_CMDLINE=(
@@ -87,8 +87,8 @@ replace_once(
   "nowatchdog"
   "intel_pstate=passive"
   "amd_pstate=passive"
-  "zswap.compressor=zstd"
-  "zswap.max_pool_percent=35"
+  "zswap.compressor=lz4"
+  "zswap.max_pool_percent=40"
   "cpuidle.governor=nap"
 )
 '''

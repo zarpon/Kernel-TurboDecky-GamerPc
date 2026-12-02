@@ -1,7 +1,7 @@
 # Zswap e swapfile na partição home
 
-A instalação usa `zswap.enabled=1`, `zswap.max_pool_percent=35`,
-`zswap.shrinker_enabled=1`, `zswap.compressor=zstd` e allocator `zsmalloc`.
+A instalação usa `zswap.enabled=1`, `zswap.max_pool_percent=40`,
+`zswap.shrinker_enabled=1`, `zswap.compressor=lz4` e allocator `zsmalloc`.
 O argumento `zswap.zpool=zsmalloc` é preservado para kernels antigos; os
 atuais já usam zsmalloc diretamente e não oferecem esse seletor por sysfs.
 

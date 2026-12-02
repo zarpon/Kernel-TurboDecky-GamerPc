@@ -211,8 +211,14 @@ class MigrationTests(unittest.TestCase):
         self.assertTrue(SCRIPT.stat().st_mode & 0o111)
 
     def test_branch_zswap_policy(self):
-        self.assertEqual(policy.PARAMETERS["max_pool_percent"], "35")
-        self.assertEqual(policy.PARAMETERS["compressor"], "zstd")
+        self.assertEqual(policy.PARAMETERS["max_pool_percent"], "40")
+        self.assertEqual(policy.PARAMETERS["compressor"], "lz4")
+        cmdline = policy.filter_cmdline("quiet zswap.compressor=zstd zswap.max_pool_percent=35")
+        self.assertIn("zswap.compressor=lz4", cmdline.split())
+        self.assertIn("zswap.max_pool_percent=40", cmdline.split())
+        self.assertNotIn("zswap.compressor=zstd", cmdline.split())
+        self.assertNotIn("zswap.max_pool_percent=35", cmdline.split())
+        self.assertEqual(policy.filter_cmdline(cmdline), cmdline)
 
     @unittest.skipUnless(shutil.which("systemd-tmpfiles"), "systemd-tmpfiles is not installed")
     def test_steamos_tmpfiles_cannot_disable_zswap_after_service_runs(self):

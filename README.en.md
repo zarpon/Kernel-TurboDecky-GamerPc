@@ -261,18 +261,10 @@ Full instructions are available in [INSTALL.md](INSTALL.md).
 
 ## Compilation and swap profile
 
-The kernel uses O3. ZRAM is the default swap, with primary LZ4 and zstd
-recompression. Zswap remains compiled in but is disabled by default.
-To switch at the next boot, append to the kernel command line:
-
-```text
-systemd.zram=0 zswap.enabled=1
-```
-
-`systemd.zram=0` disables devices created by zram-generator. Zswap requires
-a configured, active disk/file swap backend; it does not create one.
-Remove those arguments to restore the default, or use
-`systemd.zram=1 zswap.enabled=0`.
+The kernel uses O3. Installation enables LZ4 zswap with a 40% maximum pool,
+the shrinker enabled, and a swapfile sized at 150% of RAM on `/home`.
+ZRAM and its activating services are persistently disabled. See
+[SWAP.md](SWAP.md) for behavior, requirements and verification.
 
 Runtime tuning uses `vm.vfs_cache_pressure=100`,
 `vm.dirty_background_ratio=2` and `vm.dirty_ratio=5`. LRU CAST's own defaults
