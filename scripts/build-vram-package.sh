@@ -101,7 +101,10 @@ build_binary() {
     BOOSTER_BINARY="$SRC/target/release/dmemcg-booster"
   elif [[ -f "$SRC/Makefile" && -f "$SRC/src/main.c" ]]; then
     grep -Fq -- '--use-system-bus' "$SRC/src/main.c"
-    make -C "$SRC" clean all
+    # Do not run clean and all in a single parallel make invocation: with
+    # inherited MAKEFLAGS=-j, clean can delete objects while all links.
+    make -C "$SRC" clean
+    make -C "$SRC" all
     BOOSTER_BINARY="$SRC/dmemcg-booster"
   else
     echo "unrecognized dmemcg-booster source layout" >&2
