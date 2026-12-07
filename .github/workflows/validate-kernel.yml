@@ -129,7 +129,19 @@ jobs:
         run: |
           set -Eeuo pipefail
           mkdir -p .ci-bin
-          printf '#!/usr/bin/env bash\nexec ccache /usr/bin/clang-18 "$@"\n' > .ci-bin/clang
+          cat > .ci-bin/clang <<'CLANG'
+          #!/usr/bin/env bash
+          # The generated certificate bytes are assembly .incbin inputs.
+          # Do not reuse this object across ephemeral module-signing keys.
+          for arg; do
+            case "$arg" in
+              certs/system_certificates.S|*/certs/system_certificates.S)
+                exec /usr/bin/clang-18 "$@"
+                ;;
+            esac
+          done
+          exec ccache /usr/bin/clang-18 "$@"
+          CLANG
           chmod +x .ci-bin/clang
           echo "$GITHUB_WORKSPACE/.ci-bin" >> "$GITHUB_PATH"
 
