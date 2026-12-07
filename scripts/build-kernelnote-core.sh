@@ -565,6 +565,10 @@ cp .config "$LOGDIR/final.config"
 if [[ "$MODE" == "package" ]]; then
   echo "==> Building complete Clang ThinLTO Debian packages with $JOBS parallel jobs"
   "${MAKE[@]}" -j"$JOBS" bindeb-pkg KDEB_PKGVERSION="${KERNEL_DEB_VERSION:?KERNEL_DEB_VERSION must be resolved}"
+  image_packages=("$WORKDIR"/linux-image-*.deb)
+  [[ "${#image_packages[@]}" -eq 1 && -f "${image_packages[0]}" ]]
+  python3 "$ROOT/scripts/validate-module-trust.py" "${image_packages[0]}" "$KERNELDIR/scripts/extract-vmlinux" \
+    | tee "$LOGDIR/packaged-module-trust.txt"
   find "$WORKDIR" -maxdepth 1 -type f -name '*.deb' -exec cp -v {} "$ARTIFACTS/" \;
   "$ROOT/scripts/build-tuning-package.sh"
 else
