@@ -1,11 +1,12 @@
 #!/bin/sh
-# Download and install every Debian package from the latest TurboDecky release.
+# Download and install every Debian package from the newest published TurboDecky kernel (including RCs).
 set -eu
 
 umask 022
 
 REPOSITORY="${TURBODECKY_REPOSITORY:-${KERNELNOTE_REPOSITORY:-zarpon/Kernel-TurboDecky-GamerPc}}"
-RELEASE_API="${TURBODECKY_RELEASE_API:-${KERNELNOTE_RELEASE_API:-https://api.github.com/repos/${REPOSITORY}/releases/latest}}"
+RELEASE_API="${TURBODECKY_RELEASE_API:-${KERNELNOTE_RELEASE_API:-}}"
+RELEASES_API="https://api.github.com/repos/${REPOSITORY}/releases"
 TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
 
 die() {
@@ -28,122 +29,99 @@ curl_common() {
 
 api_release_manifest() {
   output="$1"
-  json="$TMP_DIR/release.json"
-  curl_common \
-    -H "Accept: application/vnd.github+json" \
-    -H "X-GitHub-Api-Version: 2022-11-28" \
-    "$RELEASE_API" -o "$json" || return 1
+  page=1
+  while :; do
+    json="$TMP_DIR/releases-$page.json"
+    url="${RELEASE_API:-$RELEASES_API?per_page=100&page=$page}"
+    curl_common \
+      -H "Accept: application/vnd.github+json" \
+      -H "X-GitHub-Api-Version: 2022-11-28" \
+      "$url" -o "$json" || return 1
+    [ -z "$RELEASE_API" ] || break
+    count="$(python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); isinstance(data, list) or sys.exit("lista de releases inválida"); print(len(data))' "$json")" || return 1
+    [ "$count" -ge 100 ] || break
+    page=$((page + 1))
+  done
 
-  python3 - "$json" >"$output" <<'PY'
+  python3 - "$TMP_DIR" "$page" "$REPOSITORY" >"$output" <<'PY'
 import json
-import os
-import sys
-
-with open(sys.argv[1], encoding="utf-8") as stream:
-    release = json.load(stream)
-
-tag = release.get("tag_name") or release.get("name") or "latest"
-assets = release.get("assets") or []
-preferred = [
-    item for item in assets
-    if item.get("name", "").startswith("turbodecky-linux-")
-    and item.get("name", "").lower().endswith(".zip")
-]
-selected = (preferred or [
-    item for item in assets if item.get("name", "").lower().endswith(".zip")
-])[:1]
-
-if not selected:
-    raise SystemExit("nenhum asset ZIP foi encontrado na última Release")
-
-item = selected[0]
-name = item.get("name", "")
-url = item.get("browser_download_url") or item.get("url", "")
-if not name or not url:
-    raise SystemExit("o asset ZIP selecionado não possui nome ou URL")
-if name != os.path.basename(name) or any(char in name for char in "\\/\r\n\t"):
-    raise SystemExit(f"nome de asset ZIP inválido: {name!r}")
-
-print(tag)
-print(name)
-print(url)
-PY
-}
-
-public_release_manifest() {
-  output="$1"
-  latest_headers="$TMP_DIR/latest.headers"
-  latest_url="https://github.com/${REPOSITORY}/releases/latest"
-
-  curl_common --head "$latest_url" -o "$latest_headers" || return 1
-  tag="$(python3 - "$latest_headers" "$REPOSITORY" <<'PY'
 import re
 import sys
-from urllib.parse import unquote
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
-headers = open(sys.argv[1], encoding="iso-8859-1").read()
-repository = re.escape(sys.argv[2])
-matches = re.findall(
-    rf"(?im)^location:\s*https://github\.com/{repository}/releases/tag/([^\s]+)\s*$",
-    headers,
+directory, pages, repository = sys.argv[1:]
+pattern = re.compile(
+    r"(?P<version>(?P<major>[0-9]+)\.(?P<minor>[0-9]+)"
+    r"(?:\.(?P<patch>[0-9]+)|-rc(?P<rc>[1-9][0-9]*))?)"
+    r"\.turbodecky-[A-Za-z0-9.-]+"
 )
-if not matches:
-    raise SystemExit(1)
-print(unquote(matches[-1]))
-PY
-)" || return 1
-
-  assets_html="$TMP_DIR/assets.html"
-  curl_common "https://github.com/${REPOSITORY}/releases/expanded_assets/${tag}" \
-    -o "$assets_html" || return 1
-
-  python3 - "$assets_html" "$REPOSITORY" "$tag" >"$output" <<'PY'
-import html
-import os
-import re
-import sys
-from urllib.parse import urljoin
-
-page = html.unescape(open(sys.argv[1], encoding="utf-8").read())
-repository = sys.argv[2]
-tag = sys.argv[3]
-hrefs = re.findall(r'href=["\']([^"\']+)["\']', page)
 candidates = []
-for href in hrefs:
-    name = os.path.basename(href.split("?", 1)[0])
-    if name.startswith("turbodecky-linux-") and name.lower().endswith(".zip"):
-        candidates.append((name, urljoin("https://github.com", href)))
+for index in range(1, int(pages) + 1):
+    data = json.loads((Path(directory) / f"releases-{index}.json").read_text())
+    for release in ([data] if isinstance(data, dict) else data):
+        if release.get("draft") or not release.get("published_at"):
+            continue
+        tag = release.get("tag_name", "")
+        version = pattern.fullmatch(tag)
+        if not version:
+            continue
+        name = f"turbodecky-linux-{version['version']}.turbodecky.zip"
+        for item in release.get("assets", []):
+            if item.get("name") != name or item.get("state") != "uploaded" or not item.get("size"):
+                continue
+            url = item.get("browser_download_url", "")
+            parts = urlsplit(url)
+            if (parts.scheme != "https" or parts.netloc != "github.com"
+                or unquote(parts.path) != f"/{repository}/releases/download/{tag}/{name}"
+                or parts.query or parts.fragment or any(c.isspace() for c in url)):
+                continue
+            run_attempt = re.search(r"-run([0-9]+)-attempt([0-9]+)$", tag)
+            rank = (int(version["major"]), int(version["minor"]), version["rc"] is None,
+                    int(version["patch"] or version["rc"] or 0),
+                    int(run_attempt[1]) if run_attempt else 0,
+                    int(run_attempt[2]) if run_attempt else 0, release["published_at"])
+            candidates.append((rank, tag, name, url))
 
 if not candidates:
-    for href in hrefs:
-        name = os.path.basename(href.split("?", 1)[0])
-        if name.lower().endswith(".zip"):
-            candidates.append((name, urljoin("https://github.com", href)))
-
-if not candidates:
-    raise SystemExit("nenhum asset ZIP foi encontrado na página pública da Release")
-
-name, url = candidates[0]
-if name != os.path.basename(name) or any(char in name for char in "\\/\r\n\t"):
-    raise SystemExit(f"nome de asset ZIP inválido: {name!r}")
-
-print(tag)
-print(name)
-print(url)
+    raise SystemExit("nenhuma release pública do kernel com ZIP completo foi encontrada")
+print(*max(candidates)[1:], sep="\n")
 PY
 }
 
 need curl
 need python3
+need mktemp
+need sed
+
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/turbodecky-install.XXXXXX")"
+trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
+chmod 755 "$TMP_DIR"
+
+MANIFEST="$TMP_DIR/release-manifest.txt"
+api_release_manifest "$MANIFEST" ||
+  die "não foi possível selecionar a versão mais recente (incluindo RC); não haverá fallback para uma versão antiga"
+
+RELEASE_TAG="$(sed -n '1p' "$MANIFEST")"
+ASSET_NAME="$(sed -n '2p' "$MANIFEST")"
+ASSET_URL="$(sed -n '3p' "$MANIFEST")"
+[ -n "$RELEASE_TAG" ] || die "identificador da Release vazio"
+[ -n "$ASSET_NAME" ] || die "nome do asset ZIP vazio"
+[ -n "$ASSET_URL" ] || die "URL do asset ZIP vazia"
+
+if [ "${1:-}" = "--print-release" ]; then
+  printf '%s\n' "$RELEASE_TAG"
+  exit 0
+fi
+[ "$#" -eq 0 ] || die "uso: $0 [--print-release]"
+
 need unzip
 need find
 need dpkg
 need dpkg-deb
 need apt-get
-need sed
 need wc
 need tr
-need mktemp
 need sha256sum
 
 ARCH="$(dpkg --print-architecture)"
@@ -155,24 +133,6 @@ else
   need sudo
   run_privileged() { sudo "$@"; }
 fi
-
-TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/turbodecky-install.XXXXXX")"
-trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
-chmod 755 "$TMP_DIR"
-
-MANIFEST="$TMP_DIR/release-manifest.txt"
-if ! api_release_manifest "$MANIFEST"; then
-  echo "turbodecky: API do GitHub indisponível; usando a página pública da Release." >&2
-  public_release_manifest "$MANIFEST" ||
-    die "não foi possível localizar a última Release pública de $REPOSITORY; confira a conexão ou exporte GITHUB_TOKEN/GH_TOKEN para repositório privado"
-fi
-
-RELEASE_TAG="$(sed -n '1p' "$MANIFEST")"
-ASSET_NAME="$(sed -n '2p' "$MANIFEST")"
-ASSET_URL="$(sed -n '3p' "$MANIFEST")"
-[ -n "$RELEASE_TAG" ] || die "identificador da Release vazio"
-[ -n "$ASSET_NAME" ] || die "nome do asset ZIP vazio"
-[ -n "$ASSET_URL" ] || die "URL do asset ZIP vazia"
 
 ZIP_PATH="$TMP_DIR/$ASSET_NAME"
 DEB_DIR="$TMP_DIR/packages"

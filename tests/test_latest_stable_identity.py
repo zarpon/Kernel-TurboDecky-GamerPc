@@ -44,7 +44,7 @@ class LatestStableIdentityTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             env_file, output_file, log_dir = root / "env", root / "output", root / "logs"
-            argv = [str(MODULE_PATH), "--github-env", str(env_file),
+            argv = [str(MODULE_PATH), "--channel", "stable", "--github-env", str(env_file),
                     "--github-output", str(output_file), "--log-dir", str(log_dir)]
             with mock.patch.object(sys, "argv", argv), mock.patch.object(
                 resolver.urllib.request, "urlopen", return_value=FakeResponse(raw)
@@ -95,14 +95,14 @@ class LatestStableIdentityTest(unittest.TestCase):
         self.assertEqual(env["KERNEL_VERSION"], "7.2.7")
     def test_rc_only_fails_closed(self):
         with self.assertRaisesRegex(SystemExit, "stable final release"):
-            resolver.select_latest_release({"releases": [release("7.4-rc1", "mainline")]})
+            resolver.select_latest_release({"releases": [release("7.4-rc1", "mainline")]}, "stable")
     def test_rc_mislabeled_as_stable_is_rejected(self):
         with self.assertRaisesRegex(SystemExit, "stable final release"):
-            resolver.select_latest_release({"releases": [release("7.3.1-rc2", "stable")]})
+            resolver.select_latest_release({"releases": [release("7.3.1-rc2", "stable")]}, "stable")
     def test_no_source_or_eol_fails_closed(self):
         with self.assertRaisesRegex(SystemExit, "stable final release"):
             resolver.select_latest_release({"releases": [release("7.3.1", source=False),
-                                                        release("7.3.2", eol=True)]})
+                                                        release("7.3.2", eol=True)]}, "stable")
     def test_stable_patchlevel_and_series_ordering(self):
         chosen = resolver.select_latest_release({"releases": [
             release(v) for v in ["7.2.19", "7.3.1", "7.2.21", "7.3.3", "7.3.2"]]})
@@ -115,7 +115,7 @@ class LatestStableIdentityTest(unittest.TestCase):
         chosen = resolver.select_latest_release({"releases": [
             release("7.3.1"), release("7.4-rc3", "mainline"),
             release("8.0", "mainline"), release("8.1.2", "stable", eol=True),
-            release("8.2.1", "stable", source=False)]})
+            release("8.2.1", "stable", source=False)]}, "stable")
         self.assertEqual(chosen["version"], "7.3.1")
 
 

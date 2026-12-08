@@ -48,9 +48,10 @@ def select_latest_release(payload: dict, channel: str = "latest") -> dict:
         if stable or (channel == "latest" and mainline):
             candidates.append({**release, "version": version})
     if not candidates:
-        raise SystemExit(f"kernel.org returned no downloadable non-EOL release for {channel}")
+        kind = "stable final release" if channel == "stable" else "upstream release (stable or RC)"
+        raise SystemExit(f"kernel.org returned no downloadable non-EOL {kind}")
 
-    return max(candidates, key=lambda release: version_key(str(release["version"])))
+    return max(candidates, key=lambda release: (version_key(release["version"]), release["moniker"] == "stable"))
 
 
 
@@ -101,7 +102,7 @@ def main() -> None:
     args.log_dir.mkdir(parents=True, exist_ok=True)
     (args.log_dir / "kernel.org-releases.json").write_bytes(raw)
     (args.log_dir / "torvalds-linux-tag-reconciliation.json").write_text(
-        json.dumps({"policy": args.channel, "refs": [], "selected": release["version"],
+        json.dumps({"policy": "stable-only" if args.channel == "stable" else "latest", "refs": [], "selected": release["version"],
                     "tag_ref": None, "tag_sha": None, "commit_sha": None}, indent=2) + "\n",
         encoding="utf-8",
     )

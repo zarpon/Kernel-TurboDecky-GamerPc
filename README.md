@@ -72,7 +72,8 @@ máquina exposta ou de produção.
 
 Fonte: [kernel.org](https://www.kernel.org/releases.json). A compilação diária
 seleciona a versão upstream mais recente, inclusive RC. Uma RC é publicada
-como pré-lançamento e não substitui a versão estável no instalador padrão.
+como pré-lançamento no GitHub, mas o instalador padrão considera RCs e versões
+estáveis e seleciona a mais nova já publicada.
 O disparo manual também permite escolher o canal `stable`. Um patch
 incompatível bloqueia o build até seu porte ser validado, sem baixar a revisão.
 O build clona a tag `v<versão>` e confirma a versão pelo Makefile antes de
@@ -257,12 +258,9 @@ curl -fsSL \
   | sh
 ```
 
-O script consulta `/releases/latest` e prefere o asset
-`turbodecky-linux-*.zip`. Se a Release não tiver nenhum ZIP, ele baixa todos os
-assets `.deb`, incluindo `turbodecky-vram`. Em ambos os modos, valida os
-pacotes e a arquitetura, normaliza permissões, calcula a ordem de instalação
-pelas dependências declaradas, usa `dpkg`, corrige dependências externas com
-`apt-get -f install` e atualiza o GRUB.
+O instalador consulta as versões publicadas no GitHub, ordena pela versão do
+kernel e baixa o ZIP correspondente. Valida a arquitetura e os checksums
+quando fornecidos, instala os pacotes com APT e atualiza o GRUB.
 
 Após a instalação, reinicie o computador e confirme o kernel com `uname -r`.
 As instruções completas estão em [INSTALL.md](INSTALL.md).

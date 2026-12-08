@@ -1,15 +1,12 @@
 # Instalação da última Release
 
-O instalador `scripts/install-latest-release.sh` consulta a última GitHub
-Release não preliminar e procura primeiro o asset ZIP
-`turbodecky-linux-*.zip`. Quando não existe nenhum ZIP, ele localiza e baixa
-todos os assets `.deb` publicados na mesma Release.
+O instalador padrão seleciona o kernel mais novo publicado, incluindo RCs. Uma versão final tem prioridade sobre as RCs da mesma série. Para consultar a seleção sem instalar, use `sh install-latest-release.sh --print-release`. O instalador não remove os kernels anteriores.
 
-Antes da instalação, o script valida a arquitetura declarada nos pacotes,
-rejeita nomes inválidos ou pacotes duplicados, aplica permissões `0755` aos
-diretórios temporários e `0644` aos arquivos `.deb`, e calcula a ordem de
-instalação usando os campos `Pre-Depends`, `Depends` e `Provides`. Ao final,
-corrige dependências externas com `apt-get -f install` e atualiza o GRUB.
+
+O script consulta todas as páginas de releases, sem depender do rótulo
+`Latest` do GitHub. Rascunhos e releases sem o ZIP oficial não são elegíveis.
+Se a consulta falhar, nada é instalado. O script confere os pacotes, verifica
+os checksums quando fornecidos, instala com APT e atualiza o GRUB.
 
 ## Comando rápido
 
