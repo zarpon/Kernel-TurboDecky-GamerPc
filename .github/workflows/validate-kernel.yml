@@ -12,12 +12,17 @@ on:
         required: true
         default: true
         type: boolean
+      kernel_channel:
+        description: Select newest upstream (including RCs) or stable-only
+        default: latest
+        type: choice
+        options: [latest, stable]
 
 permissions:
   contents: write
 
 concurrency:
-  group: turbodecky-generic-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: turbodecky-generic-${{ github.workflow }}-${{ github.head_ref || github.ref }}-${{ inputs.kernel_channel || 'latest' }}
   cancel-in-progress: true
 
 jobs:
@@ -72,10 +77,14 @@ jobs:
       - name: Resolve newest upstream Linux (including RCs)
         id: kernel
         shell: bash
+        env:
+          KERNEL_CHANNEL: ${{ inputs.kernel_channel || 'latest' }}
         run: |
           set -Eeuo pipefail
           mkdir -p logs
-          python3 scripts/resolve-latest-stable.py --github-env "$GITHUB_ENV" --github-output "$GITHUB_OUTPUT" --log-dir logs
+          python3 tests/test_kernel_release_selection.py
+          python3 tests/test_dynamic_patch_resolver.py
+          python3 scripts/resolve-latest-stable.py --channel "$KERNEL_CHANNEL" --github-env "$GITHUB_ENV" --github-output "$GITHUB_OUTPUT" --log-dir logs
 
       - name: Configure resources
         shell: bash
@@ -309,9 +318,14 @@ jobs:
             --tag "$tag" \
             --zip "turbodecky-linux-$KERNEL_RELEASE_NAME.zip" \
             --output logs/release-notes.md
+          # Keep candidates out of /releases/latest and the default installer.
+          release_flags=()
+          if [[ "${KERNEL_IS_PRERELEASE:?kernel classifier missing}" == true ]]; then
+            release_flags+=(--prerelease --latest=false)
+          fi
           # Publish only after every package, checksum and ZIP was uploaded.
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
-            --title "$release_title" --notes-file logs/release-notes.md --verify-tag --draft
+            --title "$release_title" --notes-file logs/release-notes.md --verify-tag --draft "${release_flags[@]}"
           gh release upload "$tag" --repo "$GITHUB_REPOSITORY" "${assets[@]}"
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
 

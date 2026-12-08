@@ -22,7 +22,7 @@ A configuração conserva os drivers upstream para gráficos Intel e AMD,
 armazenamento SATA/NVMe, USB, Ethernet, Wi-Fi, Bluetooth, áudio HDA/USB,
 câmeras UVC/V4L2 e sistemas de arquivos usados em Debian e Ubuntu. Hardware
 específico ainda depende de o respectivo driver upstream estar disponível na
-versão estável escolhida pelo workflow.
+versão do Linux escolhida pelo workflow.
 
 Arquiteturas ARM/ARM64, 32 bits e sistemas que não executem pacotes Debian
 `amd64` não são alvos desta Release. O driver proprietário da NVIDIA não é
@@ -70,7 +70,11 @@ máquina exposta ou de produção.
 
 ## Política de versão e identidade
 
-Fonte: [Linux stable](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git).
+Fonte: [kernel.org](https://www.kernel.org/releases.json). A compilação diária
+seleciona a versão upstream mais recente, inclusive RC. Uma RC é publicada
+como pré-lançamento e não substitui a versão estável no instalador padrão.
+O disparo manual também permite escolher o canal `stable`. Um patch
+incompatível bloqueia o build até seu porte ser validado, sem baixar a revisão.
 O build clona a tag `v<versão>` e confirma a versão pelo Makefile antes de
 aplicar qualquer patch. A configuração-base é gerada pelo `x86_64_defconfig`
 da própria árvore Linux-alvo e recebe as sobreposições versionadas em

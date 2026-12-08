@@ -102,6 +102,24 @@ def validate_bore_73_revision(lock: dict[str, Any], name: str, record: dict[str,
         raise IntegrityError("BORE 7.3 r2-equivalence provenance is missing or changed")
 
 
+def validate_bore_rc6_revision(lock: dict[str, Any], name: str, record: dict[str, Any]) -> None:
+    native = "patches/testing/0001-linux7.4-rc4-bore-7.0.1.patch"
+    if not (name == "bore" and lock.get("kernel", {}).get("version") == "7.4-rc6"
+            and record.get("selected_path") == native):
+        return
+    sha = "2a160a12c5834241d0c3547778263cf14be563efda80a424b8ebaff9db55cbab"
+    expected = {
+        "version": "7.0.1r2",
+        "repo": record.get("repo"), "ref": record.get("ref"),
+        "commit": record.get("upstream_commit", record.get("commit")),
+        "selected_path": "patches/testing/0001-linux7.2-rc1-bore-7.0.1r2.patch",
+        "sha256": "2139a85722763041400ed609c27e598e4242cfe11342fe9b983d79fc515dc91d",
+        "native_path": native, "native_sha256": sha,
+    }
+    if record.get("sha256") != sha or record.get("latest_reviewed_revision") != expected:
+        raise IntegrityError("BORE 7.4-rc6 r2-equivalence provenance is missing or changed")
+
+
 def validate_lock(lock_path: Path) -> int:
     lock = load_lock(lock_path)
     root = lock_path.parent
@@ -111,6 +129,7 @@ def validate_lock(lock_path: Path) -> int:
             raise IntegrityError(f"{name}: lock record must be an object")
         validate_materialized_output(root, name, raw)
         validate_bore_73_revision(lock, name, raw)
+        validate_bore_rc6_revision(lock, name, raw)
 
         kind = raw.get("kind")
         if kind in {"git_patch", "git_file"}:

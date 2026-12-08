@@ -69,7 +69,11 @@ trade-off before using the kernel on an exposed or production machine.
 
 ## Version and identity policy
 
-Source: [Linux stable](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git).
+Source: [kernel.org](https://www.kernel.org/releases.json). The daily build
+selects the newest upstream Linux, including RCs. An RC is a prerelease and
+does not replace the stable release used by the default installer. A manual
+run can select the `stable` channel. Incompatible patches block the build
+until the port is validated, rather than falling back to an older revision.
 The build clones the `v<version>` tag and verifies the version through the
 Makefile before applying any patch. The base configuration is generated from
 the target Linux tree's own `x86_64_defconfig` and then merged with the
