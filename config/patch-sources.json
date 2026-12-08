@@ -153,6 +153,13 @@
       "require_exact_series": false
     },
     "firmware_name": {
+      "reviewed_http_fallbacks": {
+        "7.4-rc6": {
+          "sha256": "4bbf1106fe1203c3bdc41bc1aae4180710217a3a612e1648b8d78020f6cc285a",
+          "source_series": "7.3",
+          "url": "https://dev.gentoo.org/~mpagano/genpatches/trunk/7.3/3000_Support-printing-firmware-info.patch"
+        }
+      },
       "kind": "http_patch",
       "output": "17-firmware-name.patch",
       "required_markers": [

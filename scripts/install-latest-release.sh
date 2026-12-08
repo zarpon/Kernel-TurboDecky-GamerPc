@@ -119,6 +119,7 @@ need unzip
 need find
 need dpkg
 need dpkg-deb
+need dpkg-query
 need apt-get
 need wc
 need tr
@@ -163,6 +164,45 @@ echo "Pacotes encontrados: $DEB_COUNT"
 PACKAGE_LIST="$TMP_DIR/packages.txt"
 find "$DEB_DIR" -type f -name '*.deb' -print | sort >"$PACKAGE_LIST"
 
+# Compare the actual image and dm-crypt bytes, not just the Debian version:
+# successive builds can publish the same version with different signing keys.
+kernel_payload_hashes() {
+  dpkg-deb --fsys-tarfile "$1" | python3 -c '
+import hashlib, re, sys, tarfile
+version = sys.argv[1]
+image = "boot/vmlinuz-" + version
+module = re.compile(r"(?:usr/)?lib/modules/" + re.escape(version)
+                    + r"/kernel/drivers/md/dm-crypt\.ko(?:\.(?:gz|xz|zst))?$")
+found = {}
+with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as archive:
+    for member in archive:
+        name = member.name[2:] if member.name.startswith("./") else member.name
+        if name != image and not module.fullmatch(name):
+            continue
+        role = "image" if name == image else "dm-crypt"
+        if role in found or not member.isfile():
+            sys.exit("imagem ou módulo inválido ou duplicado no pacote")
+        digest = hashlib.sha256()
+        with archive.extractfile(member) as payload:
+            for block in iter(lambda: payload.read(1048576), b""):
+                digest.update(block)
+        found[role] = (digest.hexdigest(), name)
+if set(found) != {"image", "dm-crypt"}:
+    sys.exit("imagem ou módulo dm-crypt ausente no pacote")
+for digest, name in found.values():
+    print(digest + "  /" + name)
+' "$2"
+}
+
+installed_version() {
+  dpkg-query -W -f='${db:Status-Status} ${Version}' "$1" 2>/dev/null || :
+}
+
+image_package=
+image_name=
+image_version=
+image_hashes="$TMP_DIR/kernel-payload.sha256"
+
 # apt instala o conjunto local, resolve a ordem interna e baixa somente
 # dependências externas necessárias.
 set --
@@ -171,11 +211,35 @@ while IFS= read -r package; do
   package_arch="$(dpkg-deb -f "$package" Architecture)"
   [ "$package_arch" = all ] || [ "$package_arch" = "$ARCH" ] ||
     die "arquitetura incompatível em $(basename "$package"): $package_arch"
+  package_name="$(dpkg-deb -f "$package" Package)"
+  case "$package_name" in
+    linux-image-[0-9]*)
+      case "$package_name" in *-dbg) ;; *)
+        [ -z "$image_package" ] || die "mais de um pacote de imagem na Release"
+        image_package="$package"
+        image_name="$package_name"
+        image_version="$(dpkg-deb -f "$package" Version)"
+        kernel_payload_hashes "$package" "${package_name#linux-image-}" >"$image_hashes" ||
+          die "não foi possível verificar o conteúdo de $package_name"
+        ;;
+      esac
+      ;;
+  esac
   set -- "$@" "$package"
 done <"$PACKAGE_LIST"
 
 [ "$#" -gt 0 ] || die "nenhum pacote válido foi encontrado"
-run_privileged apt-get install -y "$@"
+[ -n "$image_package" ] || die "nenhum pacote de imagem do kernel encontrado"
+run_privileged apt-get install --no-remove -y "$@"
+[ "$(installed_version "$image_name")" = "installed $image_version" ] ||
+  die "o APT não instalou a versão selecionada de $image_name"
+if ! run_privileged sha256sum --check --status "$image_hashes"; then
+  echo "Reinstalando somente $image_name: os arquivos instalados diferem da Release."
+  run_privileged apt-get install --no-remove --reinstall -y "$image_package"
+  [ "$(installed_version "$image_name")" = "installed $image_version" ] &&
+    run_privileged sha256sum --check --status "$image_hashes" ||
+    die "a imagem ou o módulo instalado não corresponde à Release"
+fi
 
 # A new kernel release can carry the same tuning package version. Verify the
 # idempotent host migration even when apt did not reconfigure that package.
