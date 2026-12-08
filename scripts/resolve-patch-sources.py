@@ -332,6 +332,13 @@ def main() -> None:
         audit_reviewed_bore_73_equivalence(lock, args.output_dir.resolve(), kernel)
         audit_bore_rc6_equivalence(lock, args.output_dir.resolve(), kernel)
         port_zram_ir_if_needed(lock, args.output_dir.resolve(), kernel, args.kernel_series)
+        # The downstream finalizer reads the lock from disk. Persist audit
+        # metadata even when no compatibility port needed to rewrite the lock.
+        lock_path = args.output_dir.resolve() / "patch-lock.json"
+        pending_lock = lock_path.with_suffix(".json.tmp")
+        pending_lock.write_text(json.dumps(lock, indent=2, sort_keys=True) + "\n",
+                                encoding="utf-8")
+        pending_lock.replace(lock_path)
     except base.ResolverError as exc:
         raise SystemExit(f"patch source resolution failed: {exc}") from exc
 
