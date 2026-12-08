@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Configure generated builds for kernel.org final stable releases only."""
+"""Configure generated builds for kernel.org stable releases and release candidates."""
 
 from __future__ import annotations
 
@@ -28,8 +28,8 @@ def main() -> None:
 : "${KERNEL_SERIES:?latest upstream series was not resolved}"
 : "${KERNEL_TAG:?latest upstream tag was not resolved}"
 : "${KERNEL_DEB_VERSION:?Debian package version was not resolved}"
-if [[ ! "$KERNEL_VERSION" =~ ^[0-9]+[.][0-9]+([.][0-9]+)?$ ]]; then
-  echo "Refusing non-final Linux version: $KERNEL_VERSION" >&2
+if [[ ! "$KERNEL_VERSION" =~ ^[0-9]+[.][0-9]+([.][0-9]+|-rc[1-9][0-9]*)?$ || "$KERNEL_TAG" != "v$KERNEL_VERSION" ]]; then
+  echo "Refusing invalid upstream version/tag: $KERNEL_VERSION ($KERNEL_TAG)" >&2
   exit 1
 fi
 ''',
@@ -81,7 +81,7 @@ if [[ -n "${KERNEL_UPSTREAM_COMMIT:-}" ]]; then
   fi
 fi
 {
-  echo "Policy: kernel.org stable final release only; RCs forbidden"
+  echo "Policy: kernel.org channel ${KERNEL_CHANNEL:-latest} (validated source tag)"
   echo "Resolved version: $KERNEL_VERSION"
   echo "Resolved series: $KERNEL_SERIES"
   echo "Source tag: $KERNEL_TAG"

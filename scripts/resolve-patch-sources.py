@@ -21,6 +21,12 @@ BORE_73_EQUIVALENT_NATIVE_SHA256 = "59349771e5cde001b5456b29b9d302f5dca9cdbe60be
 BORE_73_LATEST_R2_PATH = "patches/testing/0001-linux7.2-rc1-bore-7.0.1r2.patch"
 BORE_73_LATEST_R2_SHA256 = "2139a85722763041400ed609c27e598e4242cfe11342fe9b983d79fc515dc91d"
 
+# The 7.2 r2 delta only removes localversion/setlocalversion changes, which
+# are absent from the 7.4 native patch. The native source passed a strict dry
+# run on exact rc6 preimages. Do not assume equivalence on other targets.
+BORE_74_RC6_NATIVE_PATH = "patches/testing/0001-linux7.4-rc4-bore-7.0.1.patch"
+BORE_74_RC6_NATIVE_SHA256 = "2a160a12c5834241d0c3547778263cf14be563efda80a424b8ebaff9db55cbab"
+
 ZRAM_PORT_UPSTREAM_SHA256 = "1620f45f0fbab1173c8693a2afc0ada37920c78fdde2d0cbff6afe28545128f4"
 
 spec = importlib.util.spec_from_file_location("turbodecky_patch_resolver_base", BASE_PATH)
@@ -122,6 +128,8 @@ def candidate_release_key(
     # target; actual target compatibility is checked when applying/building.
     if re.fullmatch(r"7\.3(?:\.\d+)?", kernel.text) and path == BORE_73_EQUIVALENT_NATIVE_PATH:
         release = upstream_release_key("7.0.1r2")
+    if kernel.text == "7.4-rc6" and path == BORE_74_RC6_NATIVE_PATH:
+        release = upstream_release_key("7.0.1r2")
     return release
 
 
@@ -137,6 +145,8 @@ def latest_first_candidate_score(
     target = base.extract_kernel_target(path)
     compat_rank, distance_rank = base.compatibility_score(target, kernel)
     target_parts = target.parts if target else ()
+    if target and target.series == kernel.series and len(target.parts) == len(kernel.parts) == 4:
+        distance_rank = -abs(target.parts[3] - kernel.parts[3])
     channel_rank = (
         2 if "/stable/" in f"/{path}"
         else 1 if "/testing/" in f"/{path}"
@@ -264,6 +274,33 @@ def audit_reviewed_bore_73_equivalence(
     )
 
 
+def audit_bore_rc6_equivalence(lock: dict, output_dir: Path, kernel: Any) -> None:
+    if kernel.text != "7.4-rc6":
+        return
+    record = lock["components"]["bore"]
+    if record.get("selected_path") != BORE_74_RC6_NATIVE_PATH:
+        return
+    if (
+        record.get("selection") != "exact"
+        or record.get("project_version") != "7.0.1"
+        or record.get("kernel_target") != "7.4-rc4"
+        or record.get("sha256") != BORE_74_RC6_NATIVE_SHA256
+    ):
+        raise base.ResolverError("reviewed BORE 7.4 native source changed; re-review required")
+    latest, path = base.read_git_blob(
+        (output_dir / str(record["repo_dir"])).resolve(),
+        str(record["commit"]), BORE_73_LATEST_R2_PATH,
+    )
+    if path != BORE_73_LATEST_R2_PATH or sha256(latest) != BORE_73_LATEST_R2_SHA256:
+        raise base.ResolverError("reviewed BORE r2 bytes changed; re-review required")
+    record["latest_reviewed_revision"] = {
+        "version": "7.0.1r2",
+        "repo": record["repo"], "ref": record["ref"], "commit": record["commit"],
+        "selected_path": path, "sha256": sha256(latest),
+        "native_path": BORE_74_RC6_NATIVE_PATH, "native_sha256": record["sha256"],
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", type=Path, required=True)
@@ -293,7 +330,15 @@ def main() -> None:
             manifest_root=args.manifest.resolve().parent,
         )
         audit_reviewed_bore_73_equivalence(lock, args.output_dir.resolve(), kernel)
+        audit_bore_rc6_equivalence(lock, args.output_dir.resolve(), kernel)
         port_zram_ir_if_needed(lock, args.output_dir.resolve(), kernel, args.kernel_series)
+        # The downstream finalizer reads the lock from disk. Persist audit
+        # metadata even when no compatibility port needed to rewrite the lock.
+        lock_path = args.output_dir.resolve() / "patch-lock.json"
+        pending_lock = lock_path.with_suffix(".json.tmp")
+        pending_lock.write_text(json.dumps(lock, indent=2, sort_keys=True) + "\n",
+                                encoding="utf-8")
+        pending_lock.replace(lock_path)
     except base.ResolverError as exc:
         raise SystemExit(f"patch source resolution failed: {exc}") from exc
 

@@ -189,7 +189,7 @@ _semantic_sched_ext_target = False
 def _is_linux_73_target(kernel_version: str) -> bool:
     match = _RC_VERSION_RE.fullmatch(kernel_version)
     return bool(match and match.group(1) == "7" and (
-        match.group(2) == "3" or kernel_version == "7.4-rc1"
+        match.group(2) == "3" or kernel_version in {"7.4-rc1", "7.4-rc6"}
     ))
 
 
@@ -251,7 +251,10 @@ def materialize_sched_ext_port(lock_path, record, upstream_patch, kernel_version
         )
         if semantic_target:
             source_sha256 = str(record["sha256"])
-            port_record["adapter"] = "linux7.3-sched-ext-reweight-task-fair"
+            port_record["adapter"] = (
+                "linux7.4-rc6-sched-ext-reweight-task-fair" if kernel_version == "7.4-rc6"
+                else "linux7.3-sched-ext-reweight-task-fair"
+            )
             _base.update_compatibility_lock(
                 lock_path,
                 "bore_sched_ext_coexistence",

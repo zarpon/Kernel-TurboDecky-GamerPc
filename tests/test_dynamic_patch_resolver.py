@@ -708,6 +708,24 @@ class Bore73ReviewedEquivalenceTests(unittest.TestCase):
                         score(native, kernel, pattern),
                     )
 
+    def test_rc6_native_bore_equivalence_is_pinned_and_never_beats_a_newer_revision(self):
+        base = resolver_module.base
+        native = resolver_module.BORE_74_RC6_NATIVE_PATH
+        latest = resolver_module.BORE_73_LATEST_R2_PATH
+        pattern = r"bore[-_]?([0-9]+(?:\.[0-9]+)+(?:-rc[0-9]+|r[0-9]+)?)"
+        target = base.KernelVersion.parse("7.4-rc6")
+        rank = resolver_module.latest_first_candidate_score
+        self.assertGreater(rank(native, target, pattern), rank(latest, target, pattern))
+        self.assertGreater(rank(latest.replace("r2", "r3"), target, pattern), rank(native, target, pattern))
+        next_rc = base.KernelVersion.parse("7.4-rc7")
+        self.assertGreater(rank(latest, next_rc, pattern), rank(native, next_rc, pattern))
+        bad = {"components": {"bore": {
+            "selected_path": native, "selection": "exact", "project_version": "7.0.1",
+            "kernel_target": "7.4-rc4", "sha256": "0" * 64,
+        }}}
+        with self.assertRaisesRegex(base.ResolverError, "native source changed"):
+            resolver_module.audit_bore_rc6_equivalence(bad, Path("."), target)
+
     def test_rcs_and_other_series_do_not_receive_the_revision_equivalence(self) -> None:
         config = json.loads((ROOT / "config/patch-sources.json").read_text(encoding="utf-8"))
         pattern = config["components"]["bore"]["project_version_regex"]

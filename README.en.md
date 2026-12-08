@@ -69,7 +69,11 @@ trade-off before using the kernel on an exposed or production machine.
 
 ## Version and identity policy
 
-Source: [Linux stable](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git).
+Source: [kernel.org](https://www.kernel.org/releases.json). The daily build
+selects the newest upstream Linux, including RCs. An RC is a prerelease and
+the installer considers both RCs and stable releases and selects the newest
+published kernel. A manual build can select the `stable` channel. Incompatible patches block the build
+until the port is validated, rather than falling back to an older revision.
 The build clones the `v<version>` tag and verifies the version through the
 Makefile before applying any patch. The base configuration is generated from
 the target Linux tree's own `x86_64_defconfig` and then merged with the
@@ -249,12 +253,9 @@ curl -fsSL \
   | sh
 ```
 
-The script queries `/releases/latest` and prefers the
-`turbodecky-linux-*.zip` asset. If the release does not contain a ZIP file, it
-downloads all `.deb` assets, including `turbodecky-vram`. In both modes, it
-validates the packages and architecture, normalizes permissions, calculates
-the installation order from declared dependencies, uses `dpkg`, repairs
-external dependencies with `apt-get -f install`, and updates GRUB.
+The installer ranks published GitHub releases by kernel version and downloads
+the matching ZIP. It checks architecture and checksums when available,
+installs through APT, and updates GRUB.
 
 After installation, reboot the computer and confirm the kernel with `uname -r`.
 Full instructions are available in [INSTALL.md](INSTALL.md).

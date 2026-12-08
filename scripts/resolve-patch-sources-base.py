@@ -43,6 +43,10 @@ class ResolverError(RuntimeError):
     pass
 
 
+class PatchNotFound(ResolverError):
+    """The upstream server explicitly reported that the patch does not exist."""
+
+
 @dataclass(frozen=True)
 class KernelVersion:
     text: str
@@ -344,6 +348,8 @@ def fetch_url(url: str, attempts: int = 4) -> bytes:
                 return data
         except (OSError, urllib.error.URLError, urllib.error.HTTPError) as exc:
             last_error = exc
+            if isinstance(exc, urllib.error.HTTPError) and exc.code == 404:
+                raise PatchNotFound(f"unable to fetch {url}: HTTP 404") from exc
         if attempt < attempts:
             time.sleep(attempt * 2)
     raise ResolverError(
@@ -533,6 +539,7 @@ def resolve(
                 errors: list[str] = []
                 data: bytes | None = None
                 selected_url: str | None = None
+                all_missing = True
                 for template in spec.get("urls", []):
                     url = template.format(**values)
                     try:
@@ -545,12 +552,27 @@ def resolve(
                         break
                     except ResolverError as exc:
                         errors.append(str(exc))
+                        if not isinstance(exc, PatchNotFound):
+                            all_missing = False
+                selection = "first-valid"
+                reviewed = spec.get("reviewed_http_fallbacks", {}).get(kernel.text)
+                if data is None and reviewed and errors and all_missing:
+                    # This exact upstream revision passed patch --dry-run
+                    # --fuzz=0 on this exact kernel. Do not guess other targets.
+                    selected_url = reviewed["url"]
+                    data = fetch_url(selected_url)
+                    validate_patch(data, component, list(spec.get("required_markers", [])))
+                    if sha256(data) != reviewed["sha256"]:
+                        raise ResolverError(f"reviewed fallback digest changed for {component}")
+                    selection = "reviewed-http-fallback"
+                    record["source_series"] = reviewed["source_series"]
+                    record["kernel_target"] = kernel.text
                 if data is None or selected_url is None:
                     raise ResolverError(
                         f"no usable URL for {component}: " + " | ".join(errors)
                     )
                 write_bytes(output_path, data)
-                record.update({"url": selected_url, "selection": "first-valid"})
+                record.update({"url": selected_url, "selection": selection})
                 for metadata in ("project_version", "upstream_commit"):
                     if spec.get(metadata):
                         record[metadata] = spec[metadata]

@@ -351,6 +351,30 @@ apply_adios_patch() {
 apply_iommu_perfopt_patch() {
   local file="$1"
 
+  if [[ "$KERNEL_VERSION" == "7.4-rc6" ]]; then
+    # Linux b32ecac779bba made AMD PerfOpt native for eligible integrated
+    # GPUs in the identity domain. Do not reapply v3's unconditional early
+    # enable: upstream clears bypass before translated/blocked attachments.
+    # The complete worktree blob fingerprints are from official v7.4-rc6
+    # (292ac9b693fa0ccb541abb54c60a8507507ce364), not the downstream commit.
+    local expected path actual
+    while read -r expected path; do
+      if ! actual="$(git hash-object -- "$path")" || [[ "$actual" != "$expected" ]]; then
+        echo "Reviewed native AMD IOMMU PerfOpt source changed: $path" >&2
+        return 1
+      fi
+    done <<'PERFOPT_RC6_BLOBS'
+f98770db00902ab4f2c1472bd246532ec5513999 drivers/iommu/amd/amd_iommu_types.h
+58f63298493b48c3847dd20da69bcc7361e7b4bd drivers/iommu/amd/init.c
+0f04013f590d448e97435a7f8eb1e8208bf6d6d8 drivers/iommu/amd/iommu.c
+5c9dcf720f846436fa7bd63cc89325e26cf18e02 include/linux/amd-iommu.h
+e3b3a2eebd954781a27f088f22aeeaa74bab67eb drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c
+PERFOPT_RC6_BLOBS
+    echo "==> Verified native AMD IOMMU PerfOpt: Linux 7.4-rc6 (b32ecac779bba)" \
+      | tee "$LOGDIR/04-iommu-perfopt-native.log"
+    return
+  fi
+
   echo "==> Applying the AMD IOMMU PerfOpt v3 patch"
   if git apply --check "$file" > "$LOGDIR/04-iommu-perfopt-check.log" 2>&1; then
     git apply "$file" | tee "$LOGDIR/04-iommu-perfopt-apply.log"
