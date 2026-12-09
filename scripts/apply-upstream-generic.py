@@ -98,8 +98,11 @@ fi
         '"${MAKE[@]}" x86_64_defconfig\n',
         r'''GENERIC_PC_BASELINE_URL="https://github.com/zarpon/Kernel-TurboDecky-GamerPc/releases/download/7.2.5.turbodecky-173e64a/linux-image-7.2.5.turbodecky_7.2.5-1turbodecky1_amd64.deb"
 GENERIC_PC_BASELINE_SHA256="d08df6a5f7e54295e13dd079ae2af128a7c9976c57bfc07844409f3da238a012"
-GENERIC_PC_BASELINE_DEB="$WORKDIR/generic-pc-baseline.deb"
-GENERIC_PC_BASELINE_ROOT="$WORKDIR/generic-pc-baseline-root"
+# Keep the reference DEB below the work directory collected by bindeb-pkg.
+GENERIC_PC_BASELINE_DIR="$WORKDIR/config-seed"
+GENERIC_PC_BASELINE_DEB="$GENERIC_PC_BASELINE_DIR/generic-pc-baseline.deb"
+GENERIC_PC_BASELINE_ROOT="$GENERIC_PC_BASELINE_DIR/root"
+mkdir -p "$GENERIC_PC_BASELINE_DIR"
 
 echo "==> Seeding generic-PC hardware configuration from validated TurboDecky 7.2.5 production baseline"
 download "$GENERIC_PC_BASELINE_URL" "$GENERIC_PC_BASELINE_DEB"

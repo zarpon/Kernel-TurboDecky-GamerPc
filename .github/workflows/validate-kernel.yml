@@ -84,6 +84,7 @@ jobs:
           mkdir -p logs
           python3 tests/test_kernel_release_selection.py
           python3 tests/test_install_latest_kernel.py
+          python3 tests/test_release_bundle.py
           python3 tests/test_dynamic_patch_resolver.py
           python3 scripts/resolve-latest-stable.py --channel "$KERNEL_CHANNEL" --github-env "$GITHUB_ENV" --github-output "$GITHUB_OUTPUT" --log-dir logs
 
@@ -267,6 +268,27 @@ jobs:
           shopt -s nullglob
           packages=(artifacts/*.deb)
           (( ${#packages[@]} > 0 ))
+          # Use Debian metadata, not filenames: a config seed can also be an image.
+          expected="linux-image-${KERNEL_RELEASE_NAME:?missing kernel release}"
+          images=0
+          for package in "${packages[@]}"; do
+            if [[ "${package##*/}" == generic-pc-baseline.deb ]]; then
+              echo "Build-only baseline leaked into release artifacts: $package" >&2
+              exit 1
+            fi
+            name="$(dpkg-deb -f "$package" Package)"
+            case "$name" in
+              "$expected") images=$((images + 1)) ;;
+              "$expected-dbg") ;;
+              linux-image-*)
+                echo "Unexpected image in release artifacts: $name (expected $expected)" >&2
+                exit 1 ;;
+            esac
+          done
+          if (( images != 1 )); then
+            echo "Expected exactly one $expected in release artifacts, got $images" >&2
+            exit 1
+          fi
           cd artifacts
           sha256sum -- *.deb > SHA256SUMS
           sha256sum --check SHA256SUMS
