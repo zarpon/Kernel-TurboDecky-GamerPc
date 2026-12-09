@@ -9,7 +9,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = Path(os.environ.get("NAP_TOOLS_TEST_SOURCE_DIR", ROOT / "nap-tools"))
@@ -45,6 +45,43 @@ class NapV7(unittest.TestCase):
             self.assertEqual(N["collect"](3, [0, 1]), [(1, GOOD)])
         with patch("os.pread", side_effect=OSError(errno.EIO, "")), self.assertRaises(OSError):
             N["collect"](3, [0, 1])
+        with patch("os.pread", side_effect=[GOOD, OSError(errno.EAGAIN, "")]):
+            with self.assertRaisesRegex(OSError, "CPU 1 still has a queued model"):
+                N["collect"](3, [0, 1])
+
+    def test_bad_or_foreign_current_does_not_replace_compatible_backup(self):
+        machine = b"a" * 32
+        backup = N["encode"](machine, [(1, GOOD)])
+        for failure in ("oversized", "invalid", "foreign"):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as d:
+                current, previous = Path(d) / "state-v7", Path(d) / "state-v7.prev"
+                previous.write_bytes(backup)
+                if failure == "oversized":
+                    with current.open("wb") as fd:
+                        fd.truncate(N["MAX_FILE"] + 1)
+                elif failure == "foreign":
+                    current.write_bytes(N["encode"](b"b" * 32, [(0, GOOD)]))
+                else:
+                    current.write_bytes(b"bad state")
+                N["save_snapshot"](current, previous, machine, [(2, GOOD)])
+                self.assertEqual(N["parse"](current.read_bytes()), (machine, [(2, GOOD)]))
+                self.assertEqual(previous.read_bytes(), backup)
+
+    def test_save_rotates_compatible_state_and_propagates_read_failure(self):
+        machine = b"a" * 32
+        with tempfile.TemporaryDirectory() as d:
+            current, previous = Path(d) / "state-v7", Path(d) / "state-v7.prev"
+            before = N["encode"](machine, [(1, GOOD)])
+            current.write_bytes(before)
+            with patch.dict(N["save_snapshot"].__globals__,
+                            {"get": Mock(side_effect=PermissionError("denied"))}):
+                with self.assertRaises(PermissionError):
+                    N["save_snapshot"](current, previous, machine, [(2, GOOD)])
+            self.assertEqual(current.read_bytes(), before)
+            self.assertFalse(previous.exists())
+            N["save_snapshot"](current, previous, machine, [(2, GOOD)])
+            self.assertEqual(previous.read_bytes(), before)
+            self.assertEqual(N["parse"](current.read_bytes()), (machine, [(2, GOOD)]))
 
     def test_production_installs_modern_and_legacy_backends(self):
         with tempfile.TemporaryDirectory() as d:

@@ -24,9 +24,9 @@ static void nap_state_on_cpu(void *arg)
 		return;
 	}
 	if (d->state_pending) {
-		io->rec = d->saved;
-		if (!memcmp(io->rec.magic, "NAPRST07", 8))
-			io->status = -ENODATA;
+		/* Do not report a queued buffer as applied. A later read can
+		 * confirm the model only after this CPU plans an idle period. */
+		io->status = -EAGAIN;
 		return;
 	}
 	if (!m->inited) {

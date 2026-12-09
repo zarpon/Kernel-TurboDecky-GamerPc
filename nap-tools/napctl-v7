@@ -90,6 +90,22 @@ def save(path, data):
             tmp.unlink(missing_ok=True)
 
 
+def save_snapshot(current, previous, machine, rows):
+    fresh = encode(machine, rows)
+    try:
+        old = get(current)
+        signature, _ = parse(old)
+    except (ValueError, FileNotFoundError):
+        # The bounded read can reject an oversized file before parsing. A
+        # malformed/missing current must not suppress future saves or replace
+        # the good backup. Real I/O and permission errors still propagate.
+        pass
+    else:
+        if signature == machine:
+            save(previous, old)
+    save(current, fresh)
+
+
 def collect(fd, cpus):
     out = []
     for cpu in cpus:
@@ -98,6 +114,8 @@ def collect(fd, cpus):
         except OSError as exc:
             if exc.errno in (errno.ENODATA, errno.ENODEV):
                 continue
+            if exc.errno == errno.EAGAIN:
+                raise OSError(f"CPU {cpu} still has a queued model; retry after it has idled") from exc
             raise
         coefficients(blob)
         out.append((cpu, blob))
@@ -168,15 +186,9 @@ def main():
                     return
                 if a.cmd == "save":
                     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-                    if current.exists():
-                        old = get(current)
-                        try:
-                            parse(old)
-                        except ValueError:
-                            pass  # Never replace a known-good backup with a corrupt current file.
-                        else:
-                            save(previous, old)
-                save(current if a.cmd == "save" else a.file, encode(machine, rows))
+                    save_snapshot(current, previous, machine, rows)
+                else:
+                    save(a.file, encode(machine, rows))
                 print(f"Saved NAP 0.7 models for {len(rows)} CPUs")
             elif a.cmd == "import":
                 print(f"Queued models for {restore(fd, get(a.file), cpus, machine, a.force)} CPUs")

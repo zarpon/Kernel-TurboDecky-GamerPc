@@ -20,27 +20,25 @@ um visualizador. Ela não acrescenta treinamento em segundo plano e não permite
 concluir que haverá aumento de FPS sem medir os jogos no hardware de destino.
 
 
-## NAP 0.7 and rollback
+## NAP 0.7 e retorno ao kernel anterior
 
-The 0.7 planner changed its neural model and no longer exposes the older
-`weights` sysfs ABI. On the reviewed 0.7.0 source, TurboDecky adds a root-only
-`/dev/nap-model-state` endpoint and packages a compatible `napctl`. It saves
-the learned neural and linear correction coefficients per CPU, just as the
-older tool saves model coefficients, not a live idle plan or machine
-calibration. Writes are queued on the owning CPU and applied when it next
-plans an idle period. The built-in default uses the kernel's own initializer.
+No GamerPC, o NAP 0.7 mudou o modelo e deixou de expor os pesos no sysfs.
+No código 0.7.0 validado, o TurboDecky acrescenta `/dev/nap-model-state`,
+acessível apenas a administradores. O `napctl` salva os coeficientes da correção
+neural e linear por CPU, não o plano de ociosidade em andamento nem a calibração.
+A restauração é enfileirada na CPU e aplicada quando ela planeja o próximo
+período de ociosidade.
 
-The services save to `/var/lib/nap/state-v7` with a checked previous copy.
-State is bound to the CPU and idle-state table; malformed and incompatible
-records are rejected. Older `state` and `state.prev` files are not converted,
-overwritten or deleted. When booting the previous kernel, the packaged tool
-chooses the legacy sysfs backend and those files are still available.
+O serviço salva em `/var/lib/nap/state-v7` e conserva a cópia
+`state-v7.prev`. Um arquivo corrompido, grande demais ou de outra máquina
+não substitui o backup compatível. Os arquivos legados `state` e `state.prev`
+não são convertidos, sobrescritos nem removidos. Ao reiniciar com o kernel
+anterior, a ferramenta volta a usar o caminho antigo no sysfs.
 
-The offline viewer shows the 0.7 neural and linear hazard corrections for
-native exports, with the matching untrained model. It deliberately does not
-present the correction curve as a final idle-state decision. The earlier
-viewer is available as `/usr/share/nap/napviz-legacy.html` in a 0.7 package.
-
+O visualizador 0.7 mostra os multiplicadores de correção, comparando o
+modelo salvo com o modelo inicial do kernel. Isso não representa a decisão
+final do governador. O visualizador antigo continua disponível no pacote
+0.7 em `/usr/share/nap/napviz-legacy.html`.
 
 ## Instalação automática
 
@@ -54,19 +52,19 @@ O pacote do kernel SteamOS e o pacote `turbodecky-tuning` para PCs instalam:
 - `/usr/share/nap/napviz/`: fontes e ferramentas para reconstruir/verificar o
   visualizador.
 
-Os serviços e o timer são habilitados na instalação e nos upgrades. Se o kernel
-em execução não possui `/sys/devices/system/cpu/nap/weights`, as unidades são
-ignoradas e passam a funcionar depois do boot com um kernel compatível. O build
-normal exige a interface de pesos do NAP 0.6 ou posterior; não publica um pacote
-com uma interface antiga e ferramentas incompatíveis. O visualizador é gerado
-com os headers e pesos do NAP efetivamente aplicado ao kernel. Apenas builds
-isolados do pacote de tuning sem árvore de kernel usam o HTML upstream.
-Fixtures offline são permitidas somente em testes sem árvore de kernel.
+Os serviços e o timer são habilitados na instalação e nos upgrades. No
+GamerPC com as ferramentas 0.7, as unidades reconhecem
+`/dev/nap-model-state` ou o caminho legado
+`/sys/devices/system/cpu/nap/weights`. O pacote legado continua exigindo o
+caminho no sysfs. Sem uma interface compatível, as unidades não executam.
+O build de produção verifica a compatibilidade entre a interface do kernel
+e as ferramentas. Só o pacote de tuning isolado, sem árvore do kernel, usa
+o HTML upstream; fixtures offline são limitadas aos testes sem essa árvore.
 
-Em SteamOS, o estado fica no `/var/lib/nap` persistente, com diretório `0700` e
-arquivos `0600`. `state.prev` conserva o snapshot anterior. O novo snapshot é
-escrito e sincronizado antes de mover o anterior. Um lock serializa operações
-no seletor `weights_cpu`, inclusive entre o timer e os comandos manuais.
+Os arquivos ficam em `/var/lib/nap`, com diretório `0700` e arquivos `0600`.
+As gravações usam arquivo temporário, sincronização e troca atômica. Um lock
+serializa as operações automáticas e manuais, inclusive o seletor legado
+`weights_cpu`.
 
 Antes de importar, todos os registros, dimensões, checksums e valores dos pesos
 são validados. Estado de outra CPU/tabela de idle é ignorado, e o kernel rejeita
@@ -82,16 +80,26 @@ sysctl, LRU CAST ou a política de swap existente.
 ## Verificação após reiniciar
 
 ```bash
+cat /sys/devices/system/cpu/cpuidle/current_governor
 cat /sys/devices/system/cpu/nap/version
 systemctl status nap-state.service nap-state-save.timer --no-pager
 systemctl list-timers nap-state-save.timer
 sudo napctl save
-sudo napctl info /var/lib/nap/state
+if test -c /dev/nap-model-state; then
+    sudo napctl info /var/lib/nap/state-v7
+else
+    sudo napctl info /var/lib/nap/state
+fi
 ```
 
 `active (exited)` é normal para o serviço de restauração. O timer deve estar
 ativo. Se nenhuma CPU ainda inicializou seu modelo, `napctl save` informa que
-não há aprendizado para salvar e conserva os snapshots existentes.
+não há aprendizado para salvar e conserva os snapshots existentes. No NAP
+0.7, a mensagem de restauração confirma apenas o enfileiramento. Se algum
+modelo ainda estiver na fila, a exportação pede para tentar novamente após a
+CPU entrar em ociosidade. Em uma máquina de teste, confirme que o governador
+ativo é `nap` e confira a restauração depois de um novo boot e de um período
+ocioso; só o status do serviço não comprova que o modelo foi aplicado.
 
 Para visualizar, abra `/usr/share/nap/napviz.html` no navegador. Exporte um
 snapshot para um arquivo que seu usuário possa ler e arraste-o para a página:
