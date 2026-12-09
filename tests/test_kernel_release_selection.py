@@ -54,12 +54,57 @@ class KernelReleaseSelectionTests(unittest.TestCase):
         subprocess.run(["dpkg", "--compare-versions", values["KERNEL_DEB_VERSION"],
                         "lt", "7.4-1turbodecky1"], check=True)
 
-    def test_candidate_is_not_promoted_to_latest_release(self):
+    def test_release_promotion_only_after_assets_and_preserves_rc_warning(self):
         workflow = (ROOT / ".github/workflows/validate-kernel.yml").read_text()
-        self.assertIn('release_flags+=(--prerelease --latest=false)', workflow)
-        self.assertIn('--verify-tag --draft "${release_flags[@]}"', workflow)
-        self.assertIn("inputs.publish_release", workflow)
-        self.assertIn("github.ref_name == 'main'", workflow)
+        publish = workflow.split("- name: Publish GitHub release", 1)[1]
+        publish = publish.split("- name: Upload validation logs", 1)[0]
+        self.assertIn("inputs.publish_release", publish)
+        self.assertIn("github.ref_name == 'main'", publish)
+        self.assertIn("inputs.kernel_channel || 'latest'", publish)
+        body = publish.split("        run: |\n", 1)[1]
+        body = "\n".join(line.removeprefix("          ") for line in body.splitlines())
+        body = body[body.index("# Only a production build"):]
+        for branch, channel, rc, latest, prerelease in [
+            ("main", "latest", "true", "true", "false"),
+            ("main", "latest", "false", "true", "false"),
+            ("main", "stable", "false", "false", "false"),
+            ("integration/bore-7.1", "latest", "true", "false", "true"),
+        ]:
+            with self.subTest(branch=branch, channel=channel, rc=rc):
+                for fail_upload in (False, True):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        root = Path(tmp)
+                        (root / "logs").mkdir()
+                        notes = root / "logs/release-notes.md"
+                        notes.write_text("original notes")
+                        script = f'''set -eu
+GITHUB_REF_NAME={branch}
+RELEASE_CHANNEL={channel}
+KERNEL_IS_PRERELEASE={rc}
+GITHUB_REPOSITORY=owner/repo
+tag=test-tag
+release_title="Teste"
+assets=(test.deb)
+gh() {{
+  printf '%s\\n' "$*" >> commands
+  if [[ "$2" == upload && {int(fail_upload)} == 1 ]]; then return 1; fi
+}}
+''' + body
+                        result = subprocess.run(["bash", "-c", script], cwd=root,
+                                                capture_output=True, text=True)
+                        calls = (root / "commands").read_text().splitlines()
+                        self.assertEqual(result.returncode, int(fail_upload), result.stderr)
+                        self.assertIn(f"--draft --prerelease={prerelease}", calls[0])
+                        self.assertTrue(calls[1].startswith("release upload "))
+                        if fail_upload:
+                            self.assertEqual(len(calls), 2)
+                        else:
+                            self.assertIn(f"--draft=false --latest={latest}", calls[2])
+                        if rc == "true":
+                            self.assertIn("RC upstream (experimental)", calls[0])
+                        if rc == latest == "true":
+                            self.assertIn("não é uma versão estável", notes.read_text())
+                        self.assertTrue(notes.read_text().endswith("original notes"))
 
 
 if __name__ == "__main__":
