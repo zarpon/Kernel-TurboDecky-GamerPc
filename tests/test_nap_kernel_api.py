@@ -28,7 +28,69 @@ static struct bin_attribute *nap_bin_attrs[] = {
 """
 
 
+NAP_070 = """static u32 nap_irqs(void)
+{
+    return (u32)this_cpu_read(kstat.irqs_sum);
+}
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 16, 0)
+#define NAP_BIN_CONST const
+#else
+#define NAP_BIN_CONST
+#endif
+""" + "".join(
+    f"static ssize_t {name}(struct file *f, struct kobject *kobj,\n"
+    "    NAP_BIN_CONST struct bin_attribute *a, char *buf,\n"
+    "    loff_t off, size_t count)\n{\n    return 0;\n}\n"
+    for name in ("tables_read", "tables_write", "latency_read")
+) + """static NAP_BIN_CONST struct bin_attribute bin_attr_tables =
+    __BIN_ATTR(tables, 0600, tables_read, tables_write, NAP_LK * NAP_TAB_BYTES);
+static NAP_BIN_CONST struct bin_attribute bin_attr_latency =
+    __BIN_ATTR(latency, 0444, latency_read, NULL, 0);
+static NAP_BIN_CONST struct bin_attribute *NAP_BIN_CONST nap_bin_attrs[] = {
+    &bin_attr_tables,
+    &bin_attr_latency,
+    NULL,
+};
+static const struct attribute_group nap_attr_group = {
+    .attrs = nap_attrs,
+    .bin_attrs = nap_bin_attrs,
+};
+"""
+
+
 class NapKernelApiTests(unittest.TestCase):
+    def test_accepts_native_nap_070_without_rewriting_source(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "nap.c"
+            raw = NAP_070.encode()
+            source.write_bytes(raw)
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), str(source)], check=True, capture_output=True
+            )
+            self.assertIn(b"changed=False", result.stdout)
+            self.assertEqual(raw, source.read_bytes())
+
+    def test_rejects_incomplete_nap_070_contracts_without_mutation(self) -> None:
+        variants = (
+            NAP_070.replace("this_cpu_read(kstat.irqs_sum)", "0"),
+            NAP_070.replace("KERNEL_VERSION(6, 16, 0)", "KERNEL_VERSION(7, 5, 0)"),
+            NAP_070.replace("NAP_BIN_CONST struct bin_attribute *a", "struct bin_attribute *a", 1),
+            NAP_070.replace("&bin_attr_latency,", ""),
+            NAP_070.replace("tables_read, tables_write,", "tables_read, NULL,"),
+            NAP_070 + "this_cpu_read(irq_stat.apic_timer_irqs);\n",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "nap.c"
+            for n, variant in enumerate(variants):
+                with self.subTest(variant=n):
+                    raw = variant.encode()
+                    source.write_bytes(raw)
+                    result = subprocess.run(
+                        [sys.executable, str(SCRIPT), str(source)], capture_output=True
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(raw, source.read_bytes())
+
     def test_ports_all_renamed_apis_idempotently(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "nap.c"

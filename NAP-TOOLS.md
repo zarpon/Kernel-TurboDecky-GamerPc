@@ -19,6 +19,29 @@ pesos aprendidos entre reinicializações e acrescenta comandos de diagnóstico 
 um visualizador. Ela não acrescenta treinamento em segundo plano e não permite
 concluir que haverá aumento de FPS sem medir os jogos no hardware de destino.
 
+
+## NAP 0.7 and rollback
+
+The 0.7 planner changed its neural model and no longer exposes the older
+`weights` sysfs ABI. On the reviewed 0.7.0 source, TurboDecky adds a root-only
+`/dev/nap-model-state` endpoint and packages a compatible `napctl`. It saves
+the learned neural and linear correction coefficients per CPU, just as the
+older tool saves model coefficients, not a live idle plan or machine
+calibration. Writes are queued on the owning CPU and applied when it next
+plans an idle period. The built-in default uses the kernel's own initializer.
+
+The services save to `/var/lib/nap/state-v7` with a checked previous copy.
+State is bound to the CPU and idle-state table; malformed and incompatible
+records are rejected. Older `state` and `state.prev` files are not converted,
+overwritten or deleted. When booting the previous kernel, the packaged tool
+chooses the legacy sysfs backend and those files are still available.
+
+The offline viewer shows the 0.7 neural and linear hazard corrections for
+native exports, with the matching untrained model. It deliberately does not
+present the correction curve as a final idle-state decision. The earlier
+viewer is available as `/usr/share/nap/napviz-legacy.html` in a 0.7 package.
+
+
 ## Instalação automática
 
 O pacote do kernel SteamOS e o pacote `turbodecky-tuning` para PCs instalam:
