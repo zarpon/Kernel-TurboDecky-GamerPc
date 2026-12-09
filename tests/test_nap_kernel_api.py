@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import runpy
+from unittest.mock import patch
 import subprocess
 import sys
 import tempfile
@@ -250,6 +252,32 @@ class NapKernelApiTests(unittest.TestCase):
             )
             self.assertNotEqual(invalid.returncode, 0)
 
+
+
+class NapSimdPort(unittest.TestCase):
+    def test_masks_and_avx2_builtin_with_rejection_of_unknown_sources(self):
+        p = SCRIPT.with_name("port-nap-state.py")
+        portable = runpy.run_path(str(p))["portable_simd"]
+        samples = {
+            "__builtin_shuffle(v, z, (vi){ 4, 4, 0, 1 });":
+                "__builtin_shufflevector(v, z, 4, 4, 0, 1);",
+            "__builtin_shuffle(v, (vi){ 4, 5, 6, 7,\n 4, 5, 6, 7 });":
+                "__builtin_shufflevector(v, v, 4, 5, 6, 7,\n 4, 5, 6, 7);",
+        }
+        text = '#include "nap.h"\n' + "\n".join(samples) * 6
+        text += "\nreturn __builtin_ia32_gathersiv8sf((vf){ }, base, idx, mask, 4);\n"
+        with self.assertRaisesRegex(SystemExit, "unreviewed vector"):
+            portable(text.encode())
+        with patch.object(portable.__globals__["hashlib"], "sha256") as sha:
+            sha.return_value.hexdigest.return_value = portable.__globals__["SIMD_SHA"]
+            result = portable(text.encode())
+            for expected in samples.values():
+                self.assertEqual(result.count(expected), 6)
+            self.assertIn("#define NAP_GATHER8 __builtin_ia32_gatherd_ps256", result)
+            self.assertIn("#define NAP_GATHER8 __builtin_ia32_gathersiv8sf", result)
+            self.assertIn("return NAP_GATHER8((vf){ }, base, idx, mask, 4);", result)
+            with self.assertRaisesRegex(SystemExit, "unexpected shuffle"):
+                portable(text.replace(next(iter(samples)), "", 1).encode())
 
 
 if __name__ == "__main__":
