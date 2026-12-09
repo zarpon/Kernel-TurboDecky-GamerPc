@@ -83,6 +83,7 @@ jobs:
           set -Eeuo pipefail
           mkdir -p logs
           python3 tests/test_kernel_release_selection.py
+          python3 tests/test_install_latest_kernel.py
           python3 tests/test_dynamic_patch_resolver.py
           python3 scripts/resolve-latest-stable.py --channel "$KERNEL_CHANNEL" --github-env "$GITHUB_ENV" --github-output "$GITHUB_OUTPUT" --log-dir logs
 

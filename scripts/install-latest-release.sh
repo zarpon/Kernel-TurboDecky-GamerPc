@@ -1,5 +1,5 @@
 #!/bin/sh
-# Download and install every Debian package from the newest published TurboDecky kernel (including RCs).
+# Install the newest published TurboDecky kernel (including RCs) and its companion packages.
 set -eu
 
 umask 022
@@ -198,6 +198,10 @@ installed_version() {
   dpkg-query -W -f='${db:Status-Status} ${Version}' "$1" 2>/dev/null || :
 }
 
+# ASSET_NAME is derived from the validated release tag, not from ZIP entries.
+kernel_release="${ASSET_NAME#turbodecky-linux-}"
+kernel_release="${kernel_release%.zip}"
+expected_image="linux-image-$kernel_release"
 image_package=
 image_name=
 image_version=
@@ -212,24 +216,29 @@ while IFS= read -r package; do
   [ "$package_arch" = all ] || [ "$package_arch" = "$ARCH" ] ||
     die "arquitetura incompatível em $(basename "$package"): $package_arch"
   package_name="$(dpkg-deb -f "$package" Package)"
+  # Older bundles include the config seed from the build work directory.
+  # Its ZIP checksum was checked above; it is not an installable companion.
+  if [ "${package##*/}" = generic-pc-baseline.deb ] &&
+     [ "$package_name" != "$expected_image" ]; then
+    case "$package_name" in linux-image-[0-9]*) continue ;; esac
+  fi
   case "$package_name" in
-    linux-image-[0-9]*)
-      case "$package_name" in *-dbg) ;; *)
-        [ -z "$image_package" ] || die "mais de um pacote de imagem na Release"
-        image_package="$package"
-        image_name="$package_name"
-        image_version="$(dpkg-deb -f "$package" Version)"
-        kernel_payload_hashes "$package" "${package_name#linux-image-}" >"$image_hashes" ||
-          die "não foi possível verificar o conteúdo de $package_name"
-        ;;
-      esac
+    "$expected_image")
+      [ -z "$image_package" ] || die "mais de uma cópia de $expected_image na Release"
+      image_package="$package"
+      image_name="$package_name"
+      image_version="$(dpkg-deb -f "$package" Version)"
       ;;
+    linux-image-[0-9]*-dbg) ;;
+    linux-image-[0-9]*) die "imagem inesperada na Release: $package_name (esperada: $expected_image)" ;;
   esac
   set -- "$@" "$package"
 done <"$PACKAGE_LIST"
 
 [ "$#" -gt 0 ] || die "nenhum pacote válido foi encontrado"
-[ -n "$image_package" ] || die "nenhum pacote de imagem do kernel encontrado"
+[ -n "$image_package" ] || die "imagem esperada não encontrada na Release: $expected_image"
+kernel_payload_hashes "$image_package" "$kernel_release" >"$image_hashes" ||
+  die "não foi possível verificar o conteúdo de $image_name"
 run_privileged apt-get install --no-remove -y "$@"
 [ "$(installed_version "$image_name")" = "installed $image_version" ] ||
   die "o APT não instalou a versão selecionada de $image_name"

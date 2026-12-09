@@ -89,7 +89,8 @@ cp "$FIXTURES/page-$page.json" "$out"
 
 class InstallerPayloadTests(unittest.TestCase):
     """Real ZIP and Debian payloads; privileged operations use a fake host."""
-    def run_case(self, installed_module, repair=True, include_module=True):
+    def run_case(self, installed_module, repair=True, include_module=True,
+                 baseline=True, extra_image=False, duplicate_image=False, include_image=True):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             kver = "7.3.8.turbodecky"
@@ -97,9 +98,19 @@ class InstallerPayloadTests(unittest.TestCase):
             module = f"lib/modules/{kver}/kernel/drivers/md/dm-crypt.ko.zst"
             selected = {image: b"same vmlinuz", module: b"new signing certificate"}
             debs = []
-            for name, payload in ((f"linux-image-{kver}", selected),
-                                  ("gaming-swap", {"usr/lib/example": b"tuning"})):
-                tree = root / name
+            image_name = f"linux-image-{kver}"
+            packages = [("gaming-swap", "gaming-swap", {"usr/lib/example": b"tuning"})]
+            if include_image:
+                packages.append((image_name, image_name, selected))
+            if baseline:
+                packages.append(("generic-pc-baseline", "linux-image-7.2.5.turbodecky",
+                                 {"boot/vmlinuz-7.2.5.turbodecky": b"configuration seed"}))
+            if extra_image:
+                packages.append(("unexpected", "linux-image-7.3.9.turbodecky", {}))
+            if duplicate_image:
+                packages.append(("duplicate", image_name, selected))
+            for filename, name, payload in packages:
+                tree = root / filename
                 control = tree / "DEBIAN/control"
                 control.parent.mkdir(parents=True)
                 control.write_text(f"Package: {name}\nVersion: 7.3.8-1turbodecky1\n"
@@ -111,7 +122,7 @@ class InstallerPayloadTests(unittest.TestCase):
                     target = tree / path
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_bytes(data)
-                out = root / f"{name}.deb"
+                out = root / f"{filename}.deb"
                 subprocess.run(["dpkg-deb", "--build", str(tree), str(out)],
                                check=True, capture_output=True)
                 debs.append(out)
@@ -173,7 +184,8 @@ if argv[0] == "sha256sum":
                          "TURBODECKY_REPOSITORY", "KERNELNOTE_REPOSITORY",
                          "GH_TOKEN", "GITHUB_TOKEN"):
                 env.pop(name, None)
-            result = subprocess.run(["sh", str(SCRIPT)], env=env, capture_output=True, text=True)
+            result = subprocess.run(["sh"], input=SCRIPT.read_text(), env=env,
+                                    capture_output=True, text=True)
             log = root / "privileged.jsonl"
             calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
             self.assertEqual(json.loads((root / "installed.json").read_text())[
@@ -190,8 +202,33 @@ if argv[0] == "sha256sum":
         self.assertEqual(apt[1][1:-1], ["install", "--no-remove", "--reinstall", "-y"])
         self.assertEqual(Path(apt[1][-1]).name, "linux-image-7.3.8.turbodecky.deb")
 
-    def test_identical_image_is_not_reinstalled(self):
+    def test_config_seed_is_not_installed(self):
         result, calls = self.run_case("new signing certificate")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        apt, = [call for call in calls if call[0] == "apt-get"]
+        self.assertEqual([Path(path).name for path in apt[4:]],
+                         ["gaming-swap.deb", "linux-image-7.3.8.turbodecky.deb"])
+
+    def test_seed_alone_cannot_replace_expected_image(self):
+        result, calls = self.run_case("new signing certificate", include_image=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("imagem esperada não encontrada", result.stderr)
+        self.assertEqual(calls, [])
+
+    def test_unexpected_image_fails_before_apt(self):
+        result, calls = self.run_case("new signing certificate", extra_image=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("imagem inesperada", result.stderr)
+        self.assertEqual(calls, [])
+
+    def test_duplicate_selected_image_fails_before_apt(self):
+        result, calls = self.run_case("new signing certificate", duplicate_image=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("mais de uma cópia", result.stderr)
+        self.assertEqual(calls, [])
+
+    def test_identical_image_is_not_reinstalled(self):
+        result, calls = self.run_case("new signing certificate", baseline=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(any("--reinstall" in call for call in calls))
 
