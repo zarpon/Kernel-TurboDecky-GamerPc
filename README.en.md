@@ -70,11 +70,11 @@ trade-off before using the kernel on an exposed or production machine.
 ## Version and identity policy
 
 Source: [kernel.org](https://www.kernel.org/releases.json). The daily build
-selects the newest upstream Linux, including RCs. The successful default-channel
+selects the newest upstream Linux, including RCs. The most recently published successful
 production build is marked **Latest** on GitHub. RCs remain identified as
 experimental in the title and notes, because GitHub cannot mark a prerelease
 as Latest. The installer considers both RCs and stable releases and selects the
-newest published kernel. Manual `stable` builds do not override Latest.
+newest published kernel by version. The manual `stable` channel remains available.
 Incompatible patches block the build
 until the port is validated, rather than falling back to an older revision.
 The build clones the `v<version>` tag and verifies the version through the

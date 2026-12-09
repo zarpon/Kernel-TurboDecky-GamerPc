@@ -72,10 +72,10 @@ máquina exposta ou de produção.
 
 Fonte: [kernel.org](https://www.kernel.org/releases.json). A compilação diária
 seleciona a versão upstream mais recente, inclusive RC. A build de produção
-aprovada no canal padrão é marcada como **Latest** no GitHub; se for uma RC,
+publicada mais recentemente é marcada como **Latest** no GitHub; se for uma RC,
 o título e as notas a identificam como experimental, pois o GitHub não destaca
 pré-lançamentos. O instalador considera RCs e versões estáveis e seleciona a mais
-nova já publicada. O canal manual `stable` não substitui o destaque. Um patch
+nova por versão já publicada. O canal manual `stable` continua disponível. Um patch
 incompatível bloqueia o build até seu porte ser validado, sem baixar a revisão.
 O build clona a tag `v<versão>` e confirma a versão pelo Makefile antes de
 aplicar qualquer patch. A configuração-base é gerada pelo `x86_64_defconfig`

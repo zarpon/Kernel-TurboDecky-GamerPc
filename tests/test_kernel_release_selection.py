@@ -60,17 +60,15 @@ class KernelReleaseSelectionTests(unittest.TestCase):
         publish = publish.split("- name: Upload validation logs", 1)[0]
         self.assertIn("inputs.publish_release", publish)
         self.assertIn("github.ref_name == 'main'", publish)
-        self.assertIn("inputs.kernel_channel || 'latest'", publish)
         body = publish.split("        run: |\n", 1)[1]
         body = "\n".join(line.removeprefix("          ") for line in body.splitlines())
-        body = body[body.index("# Only a production build"):]
-        for branch, channel, rc, latest, prerelease in [
-            ("main", "latest", "true", "true", "false"),
-            ("main", "latest", "false", "true", "false"),
-            ("main", "stable", "false", "false", "false"),
-            ("integration/bore-7.1", "latest", "true", "false", "true"),
+        body = body[body.index("# A successful production publication"):]
+        for branch, rc, latest, prerelease in [
+            ("main", "true", "true", "false"),
+            ("main", "false", "true", "false"),
+            ("integration/bore-7.1", "true", "false", "true"),
         ]:
-            with self.subTest(branch=branch, channel=channel, rc=rc):
+            with self.subTest(branch=branch, rc=rc):
                 for fail_upload in (False, True):
                     with tempfile.TemporaryDirectory() as tmp:
                         root = Path(tmp)
@@ -79,7 +77,6 @@ class KernelReleaseSelectionTests(unittest.TestCase):
                         notes.write_text("original notes")
                         script = f'''set -eu
 GITHUB_REF_NAME={branch}
-RELEASE_CHANNEL={channel}
 KERNEL_IS_PRERELEASE={rc}
 GITHUB_REPOSITORY=owner/repo
 tag=test-tag

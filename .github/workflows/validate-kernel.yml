@@ -295,7 +295,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TARGET: ${{ github.sha }}
-          RELEASE_CHANNEL: ${{ inputs.kernel_channel || 'latest' }}
         run: |
           set -Eeuo pipefail
           shopt -s nullglob
@@ -320,10 +319,10 @@ jobs:
             --tag "$tag" \
             --zip "turbodecky-linux-$KERNEL_RELEASE_NAME.zip" \
             --output logs/release-notes.md
-          # Only a production build of the newest upstream promotes Latest.
-          # An older stable-only build or the integration branch must not replace it.
+          # A successful production publication becomes Latest; the integration
+          # branch never changes the production download.
           make_latest=false
-          if [[ "$GITHUB_REF_NAME" == main && "$RELEASE_CHANNEL" == latest ]]; then
+          if [[ "$GITHUB_REF_NAME" == main ]]; then
             make_latest=true
           fi
           is_prerelease="${KERNEL_IS_PRERELEASE:?kernel classifier missing}"
