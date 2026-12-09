@@ -63,6 +63,13 @@ install -m 0644 "$ROOT/packaging/gaming-zswap.service" \
 # Production packages use the model in the patched kernel, never an unrelated
 # prebuilt viewer. Standalone package tests can use the pinned upstream viewer.
 if [[ -d "$ROOT/work/linux" ]]; then
+  kernel_nap="$ROOT/work/linux/drivers/cpuidle/governors/nap"
+  if [[ -f "$kernel_nap/nap-state-v7.inc" ]]; then
+    command -v node >/dev/null
+    command -v cc >/dev/null
+    NAP_TOOLS_TEST_SOURCE_DIR="$nap_tools" NAP_V7_KERNEL_SOURCE="$kernel_nap" \
+      python3 "$ROOT/tests/test_nap_v7_tools.py"
+  fi
   python3 "$nap_tools/install-tools.py" --source-dir "$nap_tools" \
     "${nap_require_resolved[@]}" --destdir "$PKGROOT" \
     --kernel-dir "$ROOT/work/linux/drivers/cpuidle/governors/nap"

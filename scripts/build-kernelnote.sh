@@ -262,6 +262,7 @@ apply_nap_patch() {
   find "$KERNELDIR" \( -name '*.rej' -o -name '*.orig' \) -delete
   python3 "$ROOT/scripts/fix-nap-kernel-api.py" \
     drivers/cpuidle/governors/nap/nap.c
+  python3 "$ROOT/scripts/port-nap-state.py" drivers/cpuidle/governors/nap
   git diff --check -- drivers/cpuidle \
     | tee "$LOGDIR/06-nap-diff-check.log"
   test -s drivers/cpuidle/governors/nap/nap.c
