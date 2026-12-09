@@ -319,16 +319,32 @@ jobs:
             --tag "$tag" \
             --zip "turbodecky-linux-$KERNEL_RELEASE_NAME.zip" \
             --output logs/release-notes.md
-          # Keep candidates out of /releases/latest and the default installer.
-          release_flags=()
-          if [[ "${KERNEL_IS_PRERELEASE:?kernel classifier missing}" == true ]]; then
-            release_flags+=(--prerelease --latest=false)
+          # A successful production publication becomes Latest; the integration
+          # branch never changes the production download.
+          make_latest=false
+          if [[ "$GITHUB_REF_NAME" == main ]]; then
+            make_latest=true
+          fi
+          is_prerelease="${KERNEL_IS_PRERELEASE:?kernel classifier missing}"
+          if [[ "$is_prerelease" == true ]]; then
+            release_title="$release_title — RC upstream (experimental)"
+            if [[ "$make_latest" == true ]]; then
+              # GitHub does not permit a prerelease to be marked Latest. Keep the RC
+              # classification visible without using the conflicting metadata flag.
+              is_prerelease=false
+              {
+                printf '%s\n\n' '> **RC upstream (experimental):** release candidata, não é uma versão estável.'
+                cat logs/release-notes.md
+              } > logs/release-notes-rc.md
+              mv logs/release-notes-rc.md logs/release-notes.md
+            fi
           fi
           # Publish only after every package, checksum and ZIP was uploaded.
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
-            --title "$release_title" --notes-file logs/release-notes.md --verify-tag --draft "${release_flags[@]}"
+            --title "$release_title" --notes-file logs/release-notes.md --verify-tag --draft \
+            --prerelease="$is_prerelease"
           gh release upload "$tag" --repo "$GITHUB_REPOSITORY" "${assets[@]}"
-          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest="$make_latest"
 
       - name: Upload validation logs
         if: always()
