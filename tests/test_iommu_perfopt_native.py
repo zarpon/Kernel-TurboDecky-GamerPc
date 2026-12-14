@@ -15,6 +15,9 @@ class NativePerfOptTests(unittest.TestCase):
         code = re.search(r"(?ms)^apply_iommu_perfopt_patch\(\) \{.*?^\}", text).group()
         reviewed = re.search(r"(?ms)^([a-f\d]{40} drivers/iommu/amd/.*?)(?=^PERFOPT_RC6_BLOBS$)",
                              code).group(1)
+        if version == "7.4-rc7":
+            reviewed = reviewed.replace("e3b3a2eebd954781a27f088f22aeeaa74bab67eb",
+                                        "5bd34ee2717b13ec3fcae86f7ca485f7a771bee4")
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             (root / "hashes").write_text(reviewed)
@@ -46,6 +49,14 @@ esac
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Verified native AMD IOMMU PerfOpt", log)
         self.assertNotIn("Applying the AMD IOMMU PerfOpt v3 patch", result.stdout)
+
+    def test_rc7_accepts_only_its_reviewed_native_blobs(self):
+        result, log = self.run_function("7.4-rc7")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Linux 7.4-rc7", log)
+        changed, missing = self.run_function("7.4-rc7", drift=True)
+        self.assertNotEqual(changed.returncode, 0)
+        self.assertIsNone(missing)
 
     def test_changed_source_fails_without_applying_v3(self):
         result, log = self.run_function("7.4-rc6", drift=True)

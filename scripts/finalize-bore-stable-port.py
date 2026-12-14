@@ -124,6 +124,32 @@ def load_locked_bore(lock_path: Path, kernel_version: str):
     return record, patch_path
 
 
+BORE_RC7_NATIVE_SHA256 = "2a160a12c5834241d0c3547778263cf14be563efda80a424b8ebaff9db55cbab"
+
+
+def _uses_rc7_delayed_task_port(record, kernel_version: str) -> bool:
+    if kernel_version != "7.4-rc7" or record.get("selected_path") != (
+        "patches/testing/0001-linux7.4-rc4-bore-7.0.1.patch"
+    ):
+        return False
+    if (
+        record.get("kernel_target") != "7.4-rc4"
+        or record.get("project_version") != "7.0.1"
+        or record.get("sha256") != BORE_RC7_NATIVE_SHA256
+    ):
+        raise _base.FinalizeError("Linux 7.4-rc7 BORE adapter input changed")
+    return True
+
+
+def _rewrite_linux74_rc7_delayed_task(source: str) -> str:
+    # v7.4-rc7 renamed the helper and its caller without dropping delayed
+    # requeue, so preserve BORE's flag propagation through both sites.
+    old, new = "requeue_delayed_entity(", "requeue_delayed_task("
+    if source.count(old) != 5 or new in source:
+        raise _base.FinalizeError("Linux 7.4-rc7 delayed-task preimage changed")
+    return source.replace(old, new)
+
+
 def materialize_bore_patchlevel_port(lock_path, record, upstream_patch, kernel_version):
     source_target = str(record.get("kernel_target", ""))
     source_version = _base.version_tuple(source_target, "locked BORE kernel target")
@@ -148,7 +174,12 @@ def materialize_bore_patchlevel_port(lock_path, record, upstream_patch, kernel_v
     port = source_text[: subject_match.start()] + target_subject + source_text[subject_match.end() :]
     if reviewed_74:
         port = _rewrite_linux74_futex_context(port)
+    rc7_delayed = _uses_rc7_delayed_task_port(record, kernel_version)
+    if rc7_delayed:
+        port = _rewrite_linux74_rc7_delayed_task(port)
     restored = port.replace(target_subject, source_subject, 1)
+    if rc7_delayed:
+        restored = restored.replace("requeue_delayed_task(", "requeue_delayed_entity(")
     if reviewed_74:
         restored = restored.replace(
             "\t\tif (!timeout || hrtimer_sleeper_task_get(timeout))",
@@ -161,7 +192,8 @@ def materialize_bore_patchlevel_port(lock_path, record, upstream_patch, kernel_v
     _base.write_port(lock_path, output, data)
     port_record = {
         "adapter": ("linux7.4-rc1-bore7.0.0-futex-context"
-                    if reviewed_74 else "same-series-bore-patchlevel-metadata"),
+                    if reviewed_74 else "linux7.4-rc7-bore-delayed-task-context"
+                    if rc7_delayed else "same-series-bore-patchlevel-metadata"),
         "kernel_target": kernel_version,
         "source_kernel_target": source_target,
         "output": output,
@@ -189,7 +221,7 @@ _semantic_sched_ext_target = False
 def _is_linux_73_target(kernel_version: str) -> bool:
     match = _RC_VERSION_RE.fullmatch(kernel_version)
     return bool(match and match.group(1) == "7" and (
-        match.group(2) == "3" or kernel_version in {"7.4-rc1", "7.4-rc6"}
+        match.group(2) == "3" or kernel_version in {"7.4-rc1", "7.4-rc6", "7.4-rc7"}
     ))
 
 
@@ -252,7 +284,8 @@ def materialize_sched_ext_port(lock_path, record, upstream_patch, kernel_version
         if semantic_target:
             source_sha256 = str(record["sha256"])
             port_record["adapter"] = (
-                "linux7.4-rc6-sched-ext-reweight-task-fair" if kernel_version == "7.4-rc6"
+                f"linux{kernel_version}-sched-ext-reweight-task-fair"
+                if kernel_version in {"7.4-rc6", "7.4-rc7"}
                 else "linux7.3-sched-ext-reweight-task-fair"
             )
             _base.update_compatibility_lock(
