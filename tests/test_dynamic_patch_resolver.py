@@ -429,7 +429,6 @@ class ResolverTests(unittest.TestCase):
         self.assertLess(key("1.2-rc1"), key("1.2"))
         manifest = json.loads((ROOT / "config/patch-sources.json").read_text())
         for component, sample, expected in (
-            ("reflex", "patches/0001-linux7.3-rc1-reflex-v0.4.0r2.patch", "0.4.0r2"),
             ("poc", "patches/testing/0001-7.3-rc1-poc-selector-v3.0.1-rc2.patch", "3.0.1-rc2"),
             ("bore", "patches/stable/0001-linux7.3-rc2-bore-7.0.1r2.patch", "7.0.1r2"),
         ):
@@ -595,7 +594,7 @@ class RewriterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             components = {}
-            git_names = {"bore", "bore_sched_ext_coexistence", "cast", "adios", "zram_ir", "poc", "nap", "reflex", "generic_config_fixture"}
+            git_names = {"bore", "bore_sched_ext_coexistence", "cast", "adios", "zram_ir", "poc", "nap", "generic_config_fixture"}
             requested = {
                 "clear": "09-clear.patch", "o3": "11-o3.patch", "libbpf_uninitialized": "13-libbpf-uninitialized.patch",
                 "cpu_optimizations": "14-cpu-optimizations.patch", "dkms_clang": "15-dkms-clang.patch",
@@ -652,7 +651,6 @@ class RewriterTests(unittest.TestCase):
                 'BORE_REPO="old"\nBORE_BRANCH="main"\nBORE_COMMIT="old"\nBORE_PATCH_PATH="old"\n'
                 'BORE_SCHED_EXT_REPO="old"\nBORE_SCHED_EXT_COMMIT="old"\nBORE_SCHED_EXT_PATCH_PATH="old"\n'
                 'CAST_REPO="old"\nCAST_COMMIT="old"\nCAST_PATCH_PATH="old"\nCAST_PATCH="$PATCHDIR/0002-lru-cast-0.7.7-testing-linux7.1.patch"\n'
-                'REFLEX_REPO="old"\nREFLEX_COMMIT="old"\nREFLEX_PATCH_PATH="old"\n'
                 'rm -rf "$WORKDIR" "$LOGDIR" "$ARTIFACTS"\nmkdir -p "$PATCHDIR" "$LOGDIR" "$ARTIFACTS"\n'
                 + requested_calls,
                 encoding="utf-8",
