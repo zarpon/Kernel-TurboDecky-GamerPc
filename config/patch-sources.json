@@ -294,26 +294,6 @@
         "SCHED_POC_SELECTOR"
       ]
     },
-    "reflex": {
-      "exact_globs": [
-        "patches/*linux{series}*reflex*.patch"
-      ],
-      "fallback_globs": [
-        "patches/stable/*reflex*.patch",
-        "patches/testing/*reflex*.patch",
-        "patches/*reflex*.patch"
-      ],
-      "kind": "git_patch",
-      "output": "07-reflex.patch",
-      "project_version_regex": "reflex[-_]?v?([0-9]+(?:\\.[0-9]+)+(?:-rc[0-9]+|r[0-9]+)?)",
-      "ref": "main",
-      "repo": "https://github.com/firelzrd/reflex.git",
-      "require_exact_series": false,
-      "required_markers": [
-        "CPU_FREQ_GOV_REFLEX",
-        "cpufreq_reflex"
-      ]
-    },
     "zram_ir": {
       "exact_globs": [
         "patches/*linux{series}*zram-ir*.patch"

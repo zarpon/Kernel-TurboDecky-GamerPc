@@ -60,14 +60,14 @@ grep -Fq 'CONFIG_SCHED_BORE=y' "$ROOT/config/kernelnote.config"
 grep -Fq 'CONFIG_ZEN_INTERACTIVE=y' "$ROOT/config/kernelnote.config"
 grep -Fq 'KERNEL_SERIES' "$ROOT/scripts/resolve-zen-interactive.py"
 grep -Fq 'compatibility_sources' "$ROOT/scripts/resolve-zen-interactive.py"
-grep -Fq 'intel_pstate=passive' "$ROOT/scripts/build-kernelnote-core.sh"
-grep -Fq 'amd_pstate=passive' "$ROOT/scripts/build-kernelnote-core.sh"
+grep -Fq 'intel_pstate=active' "$ROOT/scripts/build-kernelnote-core.sh"
+grep -Fq 'amd_pstate=active' "$ROOT/scripts/build-kernelnote-core.sh"
 grep -Fq 'CONFIG_X86_INTEL_PSTATE=y' "$ROOT/config/kernelnote.config"
 grep -Fq 'CONFIG_X86_AMD_PSTATE=y' "$ROOT/config/kernelnote.config"
-grep -Fq 'CONFIG_X86_AMD_PSTATE_DEFAULT_MODE=2' "$ROOT/config/kernelnote.config"
+grep -Fq 'CONFIG_X86_AMD_PSTATE_DEFAULT_MODE=3' "$ROOT/config/kernelnote.config"
 grep -Fq '# CONFIG_X86_NATIVE_CPU is not set' "$ROOT/config/kernelnote.config"
-grep -Fq 'intel_pstate=passive' "$ROOT/config/kernelnote.config"
-grep -Fq 'amd_pstate=passive' "$ROOT/config/kernelnote.config"
+grep -Fq 'intel_pstate=active' "$ROOT/config/kernelnote.config"
+grep -Fq 'amd_pstate=active' "$ROOT/config/kernelnote.config"
 grep -Fq 'resolve-patch-sources.py' "$ROOT/scripts/apply-zarpon-generic-name.py"
 grep -Fq 'patch-external-module-toolchain.py' "$ROOT/scripts/apply-zarpon-generic-name.py"
 if grep -Fq 'patch-external-module-toolchain.py' "$ROOT/scripts/apply-latest-stable-series.py"; then
@@ -131,9 +131,6 @@ if [[ -n "${KERNEL_VERSION:-}" && -n "${KERNEL_SERIES:-}" ]]; then
     "$@"
   }
 
-  run_rewriter reflex \
-    python3 "$ROOT/scripts/apply-reflex-core.py" \
-      "$preflight_dir/core.sh" "$preflight_dir/build-kernelnote.sh"
   run_rewriter upstream-generic \
     python3 "$ROOT/scripts/apply-upstream-generic.py" "$preflight_dir/core.sh"
   run_rewriter requested-series \

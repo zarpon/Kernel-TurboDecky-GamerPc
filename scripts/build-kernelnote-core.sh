@@ -50,8 +50,8 @@ PATCH_CAST_VERSION="__DYNAMIC_PATCH_LOCK_REQUIRED__"
 KERNEL_DEFAULT_CMDLINE=(
   "mitigations=off"
   "nowatchdog"
-  "intel_pstate=passive"
-  "amd_pstate=passive"
+  "intel_pstate=active"
+  "amd_pstate=active"
   "zswap.compressor=lz4"
   "zswap.max_pool_percent=40"
 )
@@ -502,11 +502,19 @@ scripts/config --enable CRYPTO_LZ4
 scripts/config --enable CRYPTO_ZSTD
 scripts/config --module BLK_DEV_ZRAM
 
-# REFLEX is an external CPUFreq governor. Keep both vendor P-State drivers
-# available in passive mode so REFLEX remains the active policy controller.
+# Active vendor P-State drivers manage frequency on supported CPUs.
+# schedutil is the default for drivers that use generic CPUFreq governors.
+scripts/config --enable CPU_FREQ
+scripts/config --enable CPU_FREQ_GOV_SCHEDUTIL
+scripts/config --disable CPU_FREQ_DEFAULT_GOV_PERFORMANCE
+scripts/config --disable CPU_FREQ_DEFAULT_GOV_POWERSAVE
+scripts/config --disable CPU_FREQ_DEFAULT_GOV_USERSPACE
+scripts/config --disable CPU_FREQ_DEFAULT_GOV_ONDEMAND
+scripts/config --disable CPU_FREQ_DEFAULT_GOV_CONSERVATIVE
+scripts/config --enable CPU_FREQ_DEFAULT_GOV_SCHEDUTIL
 scripts/config --enable X86_INTEL_PSTATE
 scripts/config --enable X86_AMD_PSTATE
-scripts/config --set-val X86_AMD_PSTATE_DEFAULT_MODE 2
+scripts/config --set-val X86_AMD_PSTATE_DEFAULT_MODE 3
 
 # ThinLTO is mandatory for the final kernel. These symbols only survive
 # olddefconfig when Clang, LLD and the LLVM integrated assembler are active.
@@ -561,15 +569,32 @@ assert_config "CONFIG_CRYPTO_LZ4=y"
 assert_config "CONFIG_CRYPTO_ZSTD=y"
 assert_config "CONFIG_MQ_IOSCHED_ADIOS=y"
 assert_config "CONFIG_MQ_IOSCHED_DEFAULT_ADIOS=y"
+assert_config "CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y"
+assert_config "CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y"
+assert_disabled_or_absent CPU_FREQ_GOV_REFLEX
+assert_disabled_or_absent CPU_FREQ_DEFAULT_GOV_REFLEX
+test ! -e drivers/cpufreq/cpufreq_reflex.c
 assert_config "CONFIG_X86_INTEL_PSTATE=y"
 assert_config "CONFIG_X86_AMD_PSTATE=y"
-assert_config "CONFIG_X86_AMD_PSTATE_DEFAULT_MODE=2"
+assert_config "CONFIG_X86_AMD_PSTATE_DEFAULT_MODE=3"
 assert_config "CONFIG_CPU_MITIGATIONS=y"
 assert_config "CONFIG_CMDLINE_BOOL=y"
 assert_cmdline_token "mitigations=off"
 assert_cmdline_token "nowatchdog"
-assert_cmdline_token "intel_pstate=passive"
-assert_cmdline_token "amd_pstate=passive"
+assert_cmdline_token "intel_pstate=active"
+assert_cmdline_token "amd_pstate=active"
+# Refuse to package conflicting or duplicate built-in vendor P-State options.
+for vendor in intel amd; do
+  configured="$(sed -n 's/^CONFIG_CMDLINE="\(.*\)"$/\1/p' .config)"
+  read -r -a builtin_args <<< "$configured"
+  count=0
+  for arg in "${builtin_args[@]}"; do
+    [[ "$arg" == "${vendor}_pstate="* ]] || continue
+    [[ "$arg" == "${vendor}_pstate=active" ]] || { echo "Conflicting built-in option: $arg" >&2; exit 1; }
+    count=$((count + 1))
+  done
+  [[ "$count" -eq 1 ]] || { echo "Expected one ${vendor}_pstate=active option" >&2; exit 1; }
+done
 assert_cmdline_token "zswap.compressor=lz4"
 assert_cmdline_token "zswap.max_pool_percent=40"
 

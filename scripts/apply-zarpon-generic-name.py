@@ -154,7 +154,7 @@ def patch_wrapper(path: Path) -> None:
         "Full LTO integration-wrapper localversion anchor",
     )
 
-    old_local = '-kn-cast-bore-poc-nap-rfx-adios-zir-lto'
+    old_local = '-kn-cast-bore-poc-nap-adios-zir-lto'
     source = replace_once(source, old_local, "", "generic TurboDecky localversion")
 
     emitted = '''kernel_release="$("${MAKE[@]}" -s kernelrelease)"

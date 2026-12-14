@@ -39,11 +39,11 @@ verification must be disabled.
 - **RT tasks and waiting:** BORE operates in the CFS/EEVDF path and preserves
   futex waiting when recalculating the task deadline. It does not turn the
   kernel into PREEMPT_RT and does not alter the SCHED_FIFO/SCHED_RR classes.
-- **Frequency response:** REFLEX accelerates the transition from idle to busy,
-  while NAP selects idle states adaptively. To keep REFLEX in control of the
-  frequency policy, `intel_pstate=passive` and `amd_pstate=passive` are added to
-  the kernel command line; the default `amd-pstate` mode is also set through
-  `CONFIG_X86_AMD_PSTATE_DEFAULT_MODE=2`.
+- **Frequency response:** AMD P-State and Intel P-State run in active
+  mode (`amd_pstate=active` and `intel_pstate=active`) on supported hardware.
+  AMD P-State uses EPP by default; other frequency drivers can use
+  `schedutil`. An explicit bootloader argument can override the built-in
+  mode. NAP still manages idle states.
 - **I/O and loading:** ADIOS adjusts deadlines and batches according to device
   latency, favoring synchronous operations during heavy disk access.
 - **AMD integrated-GPU DMA latency:** on supported AMD IOMMUs, PerfOpt is enabled automatically for
@@ -87,7 +87,6 @@ versioned overrides in `config/kernelnote.config`.
 - **BORE scheduler** — [firelzrd/bore-scheduler](https://github.com/firelzrd/bore-scheduler/tree/main/patches/testing): burst-time-oriented CFS/EEVDF priority adjustment. The resolver prioritizes the newest upstream revision and records its commit, path, SHA-256, and size. For stable Linux 7.3, the reviewed equivalence between the native 7.0.1 patch and revision 7.0.1r2 is authenticated against both source hashes without a patchlevel allowlist; newer BORE releases still take priority. BORE and `sched_ext` pass `patch --fuzz=0 --dry-run` before application, also with `--fuzz=0`. The `sched_ext` adapter preserves Linux 7.3's `reweight_task_fair()` API and records source-to-port provenance in the lock. Incompatible contexts prevent application; kernel and module compilation remains mandatory before publication.
 - **POC Selector** — [firelzrd/poc-selector](https://github.com/firelzrd/poc-selector): efficient idle CPU selection with LLC and topology awareness.
 - **NAP CPUIdle** — [firelzrd/nap](https://github.com/firelzrd/nap): adaptive idle-state prediction.
-- **REFLEX CPUFreq** — [firelzrd/reflex](https://github.com/firelzrd/reflex): fast idle-to-busy response combined with PELT.
 - **Interactive Zen** — the `zen-sauce` branch from the newest compatible Linux
   series is resolved automatically; the current `evdev` and P-State commits
   that complete the profile are also recorded in `patch-lock.json`.
