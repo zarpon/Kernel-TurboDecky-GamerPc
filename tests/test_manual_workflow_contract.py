@@ -77,7 +77,7 @@ class ManualWorkflowContractTests(unittest.TestCase):
     def test_wrapper_retains_zswap_parameters_during_nap_injection(self) -> None:
         wrapper = (ROOT / "scripts/build-kernelnote.sh").read_text(encoding="utf-8")
         source_tokens = (
-            '  "amd_pstate=passive"\n'
+            '  "amd_pstate=active"\n'
             '  "zswap.compressor=lz4"\n'
             '  "zswap.max_pool_percent=40"\n'
         )
@@ -122,18 +122,26 @@ class ManualWorkflowContractTests(unittest.TestCase):
         )
         self.assertIn("grep -Fq 'CONFIG_ZEN_INTERACTIVE=y' logs/final.config", WORKFLOW)
 
-    def test_reflex_keeps_vendor_pstate_drivers_in_passive_mode(self) -> None:
+    def test_active_pstate_without_external_governor(self) -> None:
         self.assertIn("CONFIG_X86_INTEL_PSTATE=y", CONFIG)
         self.assertIn("CONFIG_X86_AMD_PSTATE=y", CONFIG)
-        self.assertIn("CONFIG_X86_AMD_PSTATE_DEFAULT_MODE=2", CONFIG)
-        self.assertIn("intel_pstate=passive", CONFIG)
-        self.assertIn("amd_pstate=passive", CONFIG)
-        for token in ("intel_pstate=passive", "amd_pstate=passive"):
+        self.assertIn("CONFIG_X86_AMD_PSTATE_DEFAULT_MODE=3", CONFIG)
+        self.assertIn("intel_pstate=active", CONFIG)
+        self.assertIn("amd_pstate=active", CONFIG)
+        for token in ("intel_pstate=active", "amd_pstate=active"):
             self.assertIn(token, BUILD_CORE)
             self.assertIn(f"grep -Fq '{token}' logs/final.config", WORKFLOW)
-        self.assertIn('assert_cmdline_token "intel_pstate=passive"', BUILD_CORE)
-        self.assertIn('assert_cmdline_token "amd_pstate=passive"', BUILD_CORE)
-        self.assertIn("CONFIG_X86_AMD_PSTATE_DEFAULT_MODE=2", WORKFLOW)
+        self.assertIn('assert_cmdline_token "intel_pstate=active"', BUILD_CORE)
+        self.assertIn('assert_cmdline_token "amd_pstate=active"', BUILD_CORE)
+        self.assertIn("CONFIG_X86_AMD_PSTATE_DEFAULT_MODE=3", WORKFLOW)
+        self.assertIn("CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y", CONFIG)
+        self.assertNotIn("CONFIG_CPU_FREQ_GOV_REFLEX=y", CONFIG)
+        self.assertNotIn("CONFIG_CPU_FREQ_DEFAULT_GOV_REFLEX=y", CONFIG)
+        self.assertNotIn("apply-reflex-core.py", WORKFLOW)
+        for driver in ("amd_pstate", "intel_pstate"):
+            cmdline = next(line for line in CONFIG.splitlines() if line.startswith("CONFIG_CMDLINE="))
+            args = cmdline.split('"')[1].split()
+            self.assertEqual([arg for arg in args if arg.startswith(driver + "=")], [driver + "=active"])
 
     def test_zen_source_follows_the_resolved_kernel_series(self) -> None:
         self.assertIn('KERNEL_SERIES:-7.1', ZEN_REWRITER)
