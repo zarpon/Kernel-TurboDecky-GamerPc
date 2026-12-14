@@ -58,7 +58,7 @@ class ZenInteractiveRewriterTests(unittest.TestCase):
         self.assertEqual(original.count(old), 1)
         transformed = original.replace(
             old,
-            old + "fetch_requested_patch_series\nfetch_reflex_patch\n",
+            old + "fetch_requested_patch_series\n",
             1,
         )
         with tempfile.TemporaryDirectory() as directory:
@@ -67,7 +67,7 @@ class ZenInteractiveRewriterTests(unittest.TestCase):
             rewriter.rewrite(path)
             result = path.read_text(encoding="utf-8")
             self.assertIn(
-                "fetch_requested_patch_series\nfetch_reflex_patch\n"
+                "fetch_requested_patch_series\n"
                 'download "$ADIOS_URL" "$PATCHDIR/0003-adios-current.patch"\n\n'
                 "fetch_zen_interactive_profile\n\ncd \"$KERNELDIR\"",
                 result,
@@ -205,7 +205,7 @@ c refs/heads/6.18/zen-sauce
 +++ b/drivers/cpufreq/Kconfig.x86
 @@ -1 +1 @@
 -select CPU_FREQ_GOV_SCHEDUTIL
-+# dependency removed for REFLEX
++# schedutil selection is handled by the kernel profile
 """,
         }
 
