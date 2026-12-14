@@ -164,7 +164,6 @@ jobs:
           set -Eeuo pipefail
           chmod +x scripts/validate-dynamic-patches-local.sh
           scripts/validate-dynamic-patches-local.sh
-          python3 scripts/apply-reflex-core.py scripts/build-kernelnote-core.sh scripts/build-kernelnote.sh
           python3 scripts/apply-upstream-generic.py scripts/build-kernelnote-core.sh
           python3 scripts/apply-requested-patch-series.py scripts/build-kernelnote-core.sh
           python3 scripts/apply-latest-stable-series.py scripts/build-kernelnote-core.sh
@@ -231,9 +230,9 @@ jobs:
           grep -Fq 'CONFIG_ZEN_INTERACTIVE=y' logs/final.config
           grep -Fq 'CONFIG_X86_INTEL_PSTATE=y' logs/final.config
           grep -Fq 'CONFIG_X86_AMD_PSTATE=y' logs/final.config
-          grep -Fq 'CONFIG_X86_AMD_PSTATE_DEFAULT_MODE=2' logs/final.config
-          grep -Fq 'intel_pstate=passive' logs/final.config
-          grep -Fq 'amd_pstate=passive' logs/final.config
+          grep -Fq 'CONFIG_X86_AMD_PSTATE_DEFAULT_MODE=3' logs/final.config
+          grep -Fq 'intel_pstate=active' logs/final.config
+          grep -Fq 'amd_pstate=active' logs/final.config
           python3 - <<'PY'
           import hashlib, json, re
           from pathlib import Path
