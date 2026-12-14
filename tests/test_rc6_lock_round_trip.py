@@ -21,6 +21,11 @@ def load(name, path):
 
 class Rc6LockRoundTrip(unittest.TestCase):
     def test_cli_persists_verified_r2_provenance_without_zram_port(self):
+        for target in ("7.4-rc6", "7.4-rc7"):
+            with self.subTest(target=target):
+                self.check_round_trip(target)
+
+    def check_round_trip(self, target):
         resolver = load("rc6_round_trip_resolver", "resolve-patch-sources.py")
         validator = load("rc6_round_trip_validator", "validate-resolved-patches.py")
         with tempfile.TemporaryDirectory() as d:
@@ -41,7 +46,7 @@ class Rc6LockRoundTrip(unittest.TestCase):
                 "selection": "exact", "project_version": "7.0.1",
                 "kernel_target": "7.4-rc4", "sha256": native_sha, "size": len(native),
             }
-            lock = {"schema": 1, "kernel": {"version": "7.4-rc6", "series": "7.4"},
+            lock = {"schema": 1, "kernel": {"version": target, "series": "7.4"},
                     "components": {"bore": record}}
 
             def resolve(*args, **kwargs):
@@ -52,7 +57,7 @@ class Rc6LockRoundTrip(unittest.TestCase):
                 return lock
 
             argv = ["resolve-patch-sources.py", "--manifest", str(manifest),
-                    "--output-dir", str(dest), "--kernel-version", "7.4-rc6",
+                    "--output-dir", str(dest), "--kernel-version", target,
                     "--kernel-series", "7.4"]
             with (
                 patch.object(sys, "argv", argv),

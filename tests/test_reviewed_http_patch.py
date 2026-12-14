@@ -20,6 +20,8 @@ class ReviewedHttpPatchTests(unittest.TestCase):
                 "sha256": hashlib.sha256(self.firmware).hexdigest(),
             }},
         }}}
+        records = self.manifest["components"]["firmware_name"]["reviewed_http_fallbacks"]
+        records["7.4-rc7"] = dict(records["7.4-rc6"])
 
     def resolve(self, side_effect, version="7.4-rc6"):
         with tempfile.TemporaryDirectory() as d:
@@ -43,8 +45,11 @@ class ReviewedHttpPatchTests(unittest.TestCase):
         self.assertEqual(record["selection"], "reviewed-http-fallback")
         self.assertEqual(record["kernel_target"], "7.4-rc6")
         self.assertEqual(record["source_series"], "7.3")
+        rc7 = self.resolve([self.base.PatchNotFound("404"), self.firmware], "7.4-rc7")
+        self.assertEqual(rc7["kernel_target"], "7.4-rc7")
+        self.assertEqual(rc7["selection"], "reviewed-http-fallback")
         with self.assertRaises(self.base.ResolverError):
-            self.resolve([self.base.PatchNotFound("404")], "7.4-rc7")
+            self.resolve([self.base.PatchNotFound("404")], "7.4-rc8")
         self.assertEqual(self.urls, [self.native])
 
     def test_transport_errors_and_bad_native_do_not_trigger_fallback(self):

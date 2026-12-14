@@ -23,7 +23,9 @@ BORE_73_LATEST_R2_SHA256 = "2139a85722763041400ed609c27e598e4242cfe11342fe9b983d
 
 # The 7.2 r2 delta only removes localversion/setlocalversion changes, which
 # are absent from the 7.4 native patch. The native source passed a strict dry
-# run on exact rc6 preimages. Do not assume equivalence on other targets.
+# run on rc6. The rc7 port only updates the delayed-task helper rename.
+# Do not assume equivalence on other targets.
+BORE_74_REVIEWED_TARGETS = {"7.4-rc6", "7.4-rc7"}
 BORE_74_RC6_NATIVE_PATH = "patches/testing/0001-linux7.4-rc4-bore-7.0.1.patch"
 BORE_74_RC6_NATIVE_SHA256 = "2a160a12c5834241d0c3547778263cf14be563efda80a424b8ebaff9db55cbab"
 
@@ -128,7 +130,7 @@ def candidate_release_key(
     # target; actual target compatibility is checked when applying/building.
     if re.fullmatch(r"7\.3(?:\.\d+)?", kernel.text) and path == BORE_73_EQUIVALENT_NATIVE_PATH:
         release = upstream_release_key("7.0.1r2")
-    if kernel.text == "7.4-rc6" and path == BORE_74_RC6_NATIVE_PATH:
+    if kernel.text in BORE_74_REVIEWED_TARGETS and path == BORE_74_RC6_NATIVE_PATH:
         release = upstream_release_key("7.0.1r2")
     return release
 
@@ -275,7 +277,7 @@ def audit_reviewed_bore_73_equivalence(
 
 
 def audit_bore_rc6_equivalence(lock: dict, output_dir: Path, kernel: Any) -> None:
-    if kernel.text != "7.4-rc6":
+    if kernel.text not in BORE_74_REVIEWED_TARGETS:
         return
     record = lock["components"]["bore"]
     if record.get("selected_path") != BORE_74_RC6_NATIVE_PATH:

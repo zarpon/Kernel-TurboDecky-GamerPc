@@ -715,8 +715,11 @@ class Bore73ReviewedEquivalenceTests(unittest.TestCase):
         rank = resolver_module.latest_first_candidate_score
         self.assertGreater(rank(native, target, pattern), rank(latest, target, pattern))
         self.assertGreater(rank(latest.replace("r2", "r3"), target, pattern), rank(native, target, pattern))
-        next_rc = base.KernelVersion.parse("7.4-rc7")
-        self.assertGreater(rank(latest, next_rc, pattern), rank(native, next_rc, pattern))
+        rc7 = base.KernelVersion.parse("7.4-rc7")
+        self.assertGreater(rank(native, rc7, pattern), rank(latest, rc7, pattern))
+        self.assertGreater(rank(latest.replace("r2", "r3"), rc7, pattern), rank(native, rc7, pattern))
+        unreviewed_rc = base.KernelVersion.parse("7.4-rc8")
+        self.assertGreater(rank(latest, unreviewed_rc, pattern), rank(native, unreviewed_rc, pattern))
         bad = {"components": {"bore": {
             "selected_path": native, "selection": "exact", "project_version": "7.0.1",
             "kernel_target": "7.4-rc4", "sha256": "0" * 64,

@@ -49,6 +49,11 @@ python3 -m unittest -v \
   "$ROOT/tests/test_zstd_crypto_default.py" \
   "$ROOT/tests/test_nap_kernel_api.py" \
   "$ROOT/tests/test_zen_interactive_rewriter.py"
+PYTHONPATH="$ROOT/tests${PYTHONPATH:+:$PYTHONPATH}" python3 -m unittest -v \
+  "$ROOT/tests/test_reviewed_http_patch.py" \
+  "$ROOT/tests/test_iommu_perfopt_native.py" \
+  "$ROOT/tests/test_rc6_lock_round_trip.py" \
+  "$ROOT/tests/test_bore_rc7_delayed_task.py"
 bash "$ROOT/tests/test_runtime_tuning.sh"
 
 grep -Fq '"bore"' "$ROOT/config/patch-sources.json"
