@@ -139,7 +139,7 @@ selecionados. Eles não dependem de lazy fetch. O lock é copiado para
 ## Componentes versionados
 
 A resolução dinâmica cobre BORE, sua correção de coexistência com `sched_ext`,
-CAST LRU, ADIOS, ZRAM-IR, POC Selector, NAP, REFLEX, o perfil Zen interativo,
+CAST LRU, ADIOS, ZRAM-IR, POC Selector, NAP, o perfil Zen interativo,
 patches TTM/DMEM de VRAM, linux-tkg, CachyOS e OpenWrt. A configuração-base
 é gerada pelo `x86_64_defconfig` da própria árvore Linux-alvo.
 
