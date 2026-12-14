@@ -76,8 +76,8 @@ replace_once(
     '''KERNEL_DEFAULT_CMDLINE=(
   "mitigations=off"
   "nowatchdog"
-  "intel_pstate=passive"
-  "amd_pstate=passive"
+  "intel_pstate=active"
+  "amd_pstate=active"
   "zswap.compressor=lz4"
   "zswap.max_pool_percent=40"
 )
@@ -85,8 +85,8 @@ replace_once(
     '''KERNEL_DEFAULT_CMDLINE=(
   "mitigations=off"
   "nowatchdog"
-  "intel_pstate=passive"
-  "amd_pstate=passive"
+  "intel_pstate=active"
+  "amd_pstate=active"
   "zswap.compressor=lz4"
   "zswap.max_pool_percent=40"
   "cpuidle.governor=nap"
@@ -361,8 +361,8 @@ assert_config "CONFIG_CPU_IDLE_GOV_NAP=y"
 replace_once(
     'assert_cmdline_token "nowatchdog"\n',
     '''assert_cmdline_token "nowatchdog"
-assert_cmdline_token "intel_pstate=passive"
-assert_cmdline_token "amd_pstate=passive"
+assert_cmdline_token "intel_pstate=active"
+assert_cmdline_token "amd_pstate=active"
 assert_cmdline_token "cpuidle.governor=nap"
 '''
 )
@@ -383,7 +383,7 @@ assert_disabled_or_absent GDB_SCRIPTS
 
 replace_once(
     'scripts/config --set-str LOCALVERSION "-kernelnote-cast-bore-adios-thinlto"\n',
-    'scripts/config --set-str LOCALVERSION "-kn-cast-bore-poc-nap-rfx-adios-zir-lto"\n'
+    'scripts/config --set-str LOCALVERSION "-kn-cast-bore-poc-nap-adios-zir-lto"\n'
 )
 
 replace_once(
