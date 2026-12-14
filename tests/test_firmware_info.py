@@ -48,7 +48,6 @@ class FirmwareInfoTests(unittest.TestCase):
             wrapper = Path(directory) / "build-kernelnote.sh"
             core.write_bytes((ROOT / "scripts/build-kernelnote-core.sh").read_bytes())
             wrapper.write_bytes((ROOT / "scripts/build-kernelnote.sh").read_bytes())
-            subprocess.run(["python3", str(ROOT / "scripts/apply-reflex-core.py"), str(core), str(wrapper)], check=True)
             subprocess.run(["python3", str(ROOT / "scripts/apply-upstream-generic.py"), str(core)], check=True)
             subprocess.run(["python3", str(ROOT / "scripts/apply-requested-patch-series.py"), str(core)], check=True)
             text = core.read_text()
