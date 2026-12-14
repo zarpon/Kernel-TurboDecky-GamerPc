@@ -31,7 +31,6 @@ os scripts de geração do `Kernel-TurboDecky-GamerPc`.
 | OpenWrt ath11k 910 remapped CE | `ath11k_remapped_ce` | Coberto |
 | CodeLinaro ath11k `DISABLE_KEY` revert | `ath11k_disable_key` | Coberto |
 | Qualcomm ath11k upstream series | `ath11k_upstream` | Coberto |
-| REFLEX CPUFreq 0.3.1 | `reflex` | Coberto; `intel_pstate` e `amd_pstate` ficam em `passive` |
 | Zen: evdev `call_rcu`, remoção da dependência schedutil dos P-State e cinco hunks do perfil interativo | `zen_interactive` | Coberto pelo perfil oficial da série selecionada |
 | Zen: os dois commits equivalentes modernos de evdev e P-State | `zen_interactive.compatibility_sources` | Integrados neste PR; são buscados a cada build na branch oficial mais nova compatível |
 
