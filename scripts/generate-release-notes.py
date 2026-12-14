@@ -12,7 +12,7 @@ from pathlib import Path
 PATCH_NAMES = {
     'bore': 'BORE', 'bore_sched_ext_coexistence': 'BORE sched_ext coexistence',
     'lru_cast': 'LRU CAST', 'nap': 'NAP', 'poc_selector': 'POC Selector',
-    'reflex': 'REFLEX', 'adios': 'ADIOS', 'zram_ir': 'ZRAM-IR',
+    'adios': 'ADIOS', 'zram_ir': 'ZRAM-IR',
     'ath11k_disable_key': 'ath11k: correção upstream de rekey',
     'ath11k_rekey_flags': 'ath11k: correção da comparação do tipo de chave',
     'libbpf_uninitialized': 'libbpf: inicialização upstream v4',
