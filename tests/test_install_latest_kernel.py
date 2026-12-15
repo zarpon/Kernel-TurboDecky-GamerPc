@@ -86,6 +86,147 @@ cp "$FIXTURES/page-$page.json" "$out"
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(result.stdout.strip())
 
+    def resolve_limited(self, latest, feed, *, status="403", assets_html=None,
+                        latest_url=None, partial_page=None, override=None,
+                        repo=REPO, install=False):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            official = f"https://github.com/{REPO}/releases"
+            conf = {"latest_url": latest_url or f"{official}/tag/{latest['tag_name']}",
+                    "status": status, "partial": partial_page}
+            (root / "config.json").write_text(json.dumps(conf))
+            xml = '<feed xmlns="http://www.w3.org/2005/Atom">'
+            for item in feed:
+                xml += (f'<entry><link rel="alternate" '
+                        f'href="{official}/tag/{item["tag_name"]}"/></entry>')
+            xml += "</feed>"
+            (root / "feed.xml").write_text(xml)
+            name = latest['assets'][0]['name']
+            link = f"/{REPO}/releases/download/{latest['tag_name']}/{name}"
+            default_asset = f'<li><a href="{link}">ZIP</a><clipboard-copy value="sha256:{"f"*64}"></clipboard-copy></li>'
+            (root / "assets.html").write_text(default_asset if assets_html is None else assets_html)
+            (root / "zip").write_bytes(b"intentionally mismatched bundle")
+            cmd = root / "curl"
+            cmd.write_text("""#!/usr/bin/env python3
+import json, os, pathlib, sys
+root = pathlib.Path(os.environ['FIXTURES'])
+c = json.loads((root/'config.json').read_text())
+a = sys.argv[1:]
+out = pathlib.Path(a[a.index('-o')+1])
+url = next(x for x in a if x.startswith('https://'))
+(root/'calls').open('a').write(url+'\\n')
+if 'api.github.com/' in url or 'mock.invalid' in url:
+    if url.endswith('page=1') and c['partial'] is not None:
+        out.write_text(json.dumps(c['partial']))
+        print('200', end='')
+        sys.exit(0)
+    print(c['status'], end='')
+    sys.exit(22 if c['status'] != '000' else 7)
+assert not any(x.startswith('Authorization:') for x in a), a
+if url.endswith('/latest'):
+    print(c['latest_url'], end='')
+elif url.endswith('/releases.atom'):
+    out.write_bytes((root/'feed.xml').read_bytes())
+elif '/releases/expanded_assets/' in url:
+    out.write_bytes((root/'assets.html').read_bytes())
+elif url.endswith('.zip'):
+    out.write_bytes((root/'zip').read_bytes())
+else:
+    sys.exit(99)
+""")
+            cmd.chmod(0o755)
+            for n, body in {
+                "id": "echo 1000",
+                "dpkg": "echo amd64",
+                "sudo": 'echo unexpected-privilege >>"$FIXTURES/calls"; exit 99',
+                "apt-get": 'echo unexpected-install >>"$FIXTURES/calls"; exit 99',
+                "unzip": 'echo unexpected-extract >>"$FIXTURES/calls"; exit 99',
+            }.items():
+                (root / n).write_text(f"#!/bin/sh\n{body}\n")
+                (root / n).chmod(0o755)
+            env = {**os.environ, "FIXTURES": d, "PATH": f"{d}:{os.environ['PATH']}",
+                   "TURBODECKY_REPOSITORY": repo, "GH_TOKEN": "test-not-a-real-token"}
+            for n in ("GITHUB_TOKEN", "TURBODECKY_RELEASE_API", "KERNELNOTE_RELEASE_API",
+                      "KERNELNOTE_REPOSITORY"):
+                env.pop(n, None)
+            if override is not None:
+                env["TURBODECKY_RELEASE_API"] = override
+            args = ["sh"] if install else ["sh", "-s", "--", "--print-release"]
+            result = subprocess.run(args, input=SCRIPT.read_text(), env=env,
+                                    capture_output=True, text=True)
+            return result, (root / "calls").read_text().splitlines()
+
+    def test_public_lookup_on_403_or_429_selects_current_rc(self):
+        latest = release("7.4-rc7", 822)
+        for status in ("403", "429"):
+            with self.subTest(status=status):
+                r, calls = self.resolve_limited(latest, [release("7.3.9", 900), latest],
+                                                status=status)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout.strip(), latest["tag_name"])
+                self.assertEqual(len(calls), 4)
+                self.assertNotIn(".zip", "\n".join(calls))
+
+    def test_public_lookup_refuses_older_latest_even_if_listed_first(self):
+        old = release("7.4-rc9")
+        for newer in (release("7.4-rc10"), release("7.4"), release("7.4-rc9", 2)):
+            with self.subTest(newer=newer["tag_name"]):
+                r, calls = self.resolve_limited(old, [old, newer])
+                self.assertNotEqual(r.returncode, 0)
+                self.assertFalse(r.stdout.strip())
+                self.assertFalse(any("/expanded_assets/" in x for x in calls))
+
+    def test_partial_api_page_is_a_veto(self):
+        old = release("7.4-rc7", 822)
+        r, calls = self.resolve_limited(old, [old], partial_page=[release("7.5-rc1", 823)] * 100)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(r.stdout.strip())
+        self.assertEqual(len(calls), 4)
+
+    def test_public_lookup_fails_closed_on_foreign_missing_or_stale_pointer(self):
+        latest = release("7.4-rc7")
+        for pointer, feed in (("https://example.invalid/releases/tag/" + latest["tag_name"], [latest]),
+                              (None, [release("7.4-rc6")])):
+            with self.subTest(pointer=pointer):
+                r, calls = self.resolve_limited(latest, feed, latest_url=pointer)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertFalse(r.stdout.strip())
+                self.assertFalse(any("/expanded_assets/" in x for x in calls))
+
+    def test_public_lookup_not_used_for_custom_source_or_other_api_error(self):
+        latest = release("7.4-rc7")
+        for opts in ({"repo": "other/project"}, {"override": "https://mock.invalid/releases"},
+                     {"status": "404"}, {"status": "000"}):
+            with self.subTest(opts=opts):
+                r, calls = self.resolve_limited(latest, [latest], **opts)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertEqual(len(calls), 1)
+
+    def test_public_lookup_requires_exact_unique_zip_checksum(self):
+        latest = release("7.4-rc7")
+        name = latest['assets'][0]['name']
+        path = f"/{REPO}/releases/download/{latest['tag_name']}/{name}"
+        anchor = f'<a href="{path}">ZIP</a>'
+        value = f'<clipboard-copy value="sha256:{"f"*64}"></clipboard-copy>'
+        row = f"<li>{anchor}{value}</li>"
+        cases = (f"<li>{anchor}</li><li>{value}</li>", row*2,
+                 f"<li>{anchor}{value}{value}</li>",
+                 row.replace("7.4-rc7.turbodecky.zip", "7.4-rc6.turbodecky.zip"))
+        for page in cases:
+            with self.subTest(page=page):
+                r, calls = self.resolve_limited(latest, [latest], assets_html=page)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertFalse(r.stdout.strip())
+                self.assertFalse(any(x.endswith(".zip") for x in calls))
+
+    def test_public_lookup_refuses_zip_corruption_before_package_actions(self):
+        latest = release("7.4-rc7")
+        r, calls = self.resolve_limited(latest, [latest], install=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("não corresponde ao checksum", r.stderr)
+        self.assertFalse(any(x.startswith("unexpected-") for x in calls))
+        self.assertEqual(sum(x.endswith(".zip") for x in calls), 1)
+
 
 class InstallerPayloadTests(unittest.TestCase):
     """Real ZIP and Debian payloads; privileged operations use a fake host."""

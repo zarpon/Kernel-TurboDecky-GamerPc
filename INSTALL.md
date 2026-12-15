@@ -3,10 +3,19 @@
 O instalador padrão seleciona o kernel mais novo publicado, incluindo RCs. Uma versão final tem prioridade sobre as RCs da mesma série. Para consultar a seleção sem instalar, use `sh install-latest-release.sh --print-release`. O instalador não remove os kernels anteriores.
 
 
-O script consulta todas as páginas de releases, sem depender do rótulo
-`Latest` do GitHub. Rascunhos e releases sem o ZIP oficial não são elegíveis.
-Se a consulta falhar, nada é instalado. O script confere os pacotes, verifica
-os checksums quando fornecidos, instala com APT e atualiza o GRUB.
+O script normalmente consulta todas as páginas da API de releases e compara
+as versões numericamente, sem depender do rótulo `Latest` do GitHub.
+Rascunhos e releases sem o ZIP oficial não são elegíveis.
+
+Se a API do repositório oficial responder HTTP 403 ou 429, o instalador
+consulta a release pública marcada como `Latest` e exige que ela seja
+confirmada pelo feed de releases e não seja anterior a outra versão
+encontrada. Nesse caminho, o SHA-256 exibido pelo GitHub no asset público do ZIP é obrigatório e
+conferido antes de extrair os pacotes. Se a versão ou o checksum não puder
+ser confirmado, nada é instalado; não há regressão para uma release
+antiga. Forks e APIs personalizadas não usam esse caminho alternativo.
+O instalador continua conferindo os pacotes, instalando com APT e
+atualizando o GRUB sem remover kernels anteriores.
 
 ## Comando rápido
 
