@@ -8,6 +8,9 @@ REPOSITORY="${TURBODECKY_REPOSITORY:-${KERNELNOTE_REPOSITORY:-zarpon/Kernel-Turb
 RELEASE_API="${TURBODECKY_RELEASE_API:-${KERNELNOTE_RELEASE_API:-}}"
 RELEASES_API="https://api.github.com/repos/${REPOSITORY}/releases"
 TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+OFFICIAL_REPOSITORY="zarpon/Kernel-TurboDecky-GamerPc"
+LIST_HTTP_ERROR=""
+ZIP_SHA256=""
 
 die() {
   echo "turbodecky: $*" >&2
@@ -27,16 +30,25 @@ curl_common() {
   fi
 }
 
+# Public package and release metadata never need the REST API credential.
+curl_public() {
+  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+    --retry 2 --connect-timeout 15 --max-time 600 "$@"
+}
+
 api_release_manifest() {
   output="$1"
   page=1
   while :; do
     json="$TMP_DIR/releases-$page.json"
     url="${RELEASE_API:-$RELEASES_API?per_page=100&page=$page}"
-    curl_common \
+    if ! http_status="$(curl_common \
       -H "Accept: application/vnd.github+json" \
       -H "X-GitHub-Api-Version: 2022-11-28" \
-      "$url" -o "$json" || return 1
+      "$url" -o "$json" -w '%{http_code}')"; then
+      LIST_HTTP_ERROR="$http_status"
+      return 1
+    fi
     [ -z "$RELEASE_API" ] || break
     count="$(python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); isinstance(data, list) or sys.exit("lista de releases inválida"); print(len(data))' "$json")" || return 1
     [ "$count" -ge 100 ] || break
@@ -89,6 +101,79 @@ print(*max(candidates)[1:], sep="\n")
 PY
 }
 
+# A fallback is safe only for the official repository: its publishing workflow
+# marks every successful production publication (including RCs) as Latest, only
+# after uploading its ZIP and checksums. Independently confirm Latest against the
+# official public Atom release feed and all REST pages already read. On any
+# disagreement, stop; never choose an older tag or an unverified asset.
+web_release_manifest() {
+  [ "$REPOSITORY" = "$OFFICIAL_REPOSITORY" ] && [ -z "$RELEASE_API" ] || return 1
+  base="https://github.com/$OFFICIAL_REPOSITORY/releases"
+  latest_url="$(curl_public --max-time 45 -o /dev/null -w '%{url_effective}' "$base/latest")" || return 1
+  curl_public --max-time 45 "$base.atom" -o "$TMP_DIR/releases.atom" || return 1
+  python3 - "$latest_url" "$base" "$TMP_DIR" "$page" >"$1" <<'PY'
+import json
+import re
+import sys
+from pathlib import Path
+from urllib.parse import urlsplit
+from xml.etree import ElementTree as ET
+
+latest_url, base, directory, failed_page = sys.argv[1:]
+root = Path(directory)
+pattern = re.compile(
+    r"(?P<version>(?P<major>[0-9]+)\.(?P<minor>[0-9]+)"
+    r"(?:\.(?P<patch>[0-9]+)|-rc(?P<rc>[1-9][0-9]*))?)"
+    r"\.turbodecky-[A-Za-z0-9.-]+"
+)
+tag_prefix = base + "/tag/"
+
+def parse_link(link):
+    if not link.startswith(tag_prefix):
+        return ""
+    url = urlsplit(link)
+    if url.scheme != "https" or url.netloc != "github.com" or url.query or url.fragment:
+        return ""
+    return link[len(tag_prefix):]
+
+def rank(tag):
+    version = pattern.fullmatch(tag)
+    if not version:
+        return None
+    match = re.search(r"-run([0-9]+)-attempt([0-9]+)$", tag)
+    return (int(version["major"]), int(version["minor"]), version["rc"] is None,
+            int(version["patch"] or version["rc"] or 0),
+            int(match[1]) if match else 0, int(match[2]) if match else 0)
+
+latest = parse_link(latest_url)
+if rank(latest) is None:
+    raise SystemExit("ponteiro Latest do GitHub inválido")
+ns = {"a": "http://www.w3.org/2005/Atom"}
+feed_bytes = (root / "releases.atom").read_bytes()
+if len(feed_bytes) > 5_000_000 or re.search(rb"<!\s*(DOCTYPE|ENTITY)", feed_bytes, re.I):
+    raise SystemExit("feed público de releases inválido")
+feed = ET.fromstring(feed_bytes)
+if feed.tag != "{" + ns["a"] + "}feed":
+    raise SystemExit("feed público de releases inválido")
+tags = {parse_link(link.get("href", "")) for entry in feed.findall("a:entry", ns)
+        for link in entry.findall("a:link", ns) if link.get("rel") == "alternate"}
+if latest not in tags:
+    raise SystemExit("feed público ainda não confirma a release marcada como Latest")
+for index in range(1, int(failed_page)):
+    data = json.loads((root / f"releases-{index}.json").read_text())
+    if not isinstance(data, list):
+        raise SystemExit("lista parcial de releases inválida")
+    tags.update(item.get("tag_name", "") for item in data
+                if not item.get("draft") and item.get("published_at"))
+if any(rank(tag) is not None and rank(tag) >= rank(latest)
+       for tag in tags if tag != latest):
+    raise SystemExit("uma release concorrente ou mais nova não está marcada como Latest")
+version = pattern.fullmatch(latest)
+name = f"turbodecky-linux-{version['version']}.turbodecky.zip"
+print(latest, name, f"{base}/download/{latest}/{name}", sep="\n")
+PY
+}
+
 need curl
 need python3
 need mktemp
@@ -99,8 +184,20 @@ trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
 chmod 755 "$TMP_DIR"
 
 MANIFEST="$TMP_DIR/release-manifest.txt"
-api_release_manifest "$MANIFEST" ||
-  die "não foi possível selecionar a versão mais recente (incluindo RC); não haverá fallback para uma versão antiga"
+if ! api_release_manifest "$MANIFEST"; then
+  case "$LIST_HTTP_ERROR" in
+    403|429)
+      if web_release_manifest "$MANIFEST"; then
+        echo "turbodecky: API do GitHub respondeu HTTP $LIST_HTTP_ERROR; usando a release Latest confirmada pelo feed público." >&2
+      else
+        die "a API do GitHub respondeu HTTP $LIST_HTTP_ERROR e não foi possível confirmar a versão mais recente pelas releases públicas; nenhum pacote será instalado"
+      fi
+      ;;
+    *)
+      die "não foi possível selecionar a versão mais recente (incluindo RC); não haverá fallback para uma versão antiga"
+      ;;
+  esac
+fi
 
 RELEASE_TAG="$(sed -n '1p' "$MANIFEST")"
 ASSET_NAME="$(sed -n '2p' "$MANIFEST")"
@@ -108,6 +205,59 @@ ASSET_URL="$(sed -n '3p' "$MANIFEST")"
 [ -n "$RELEASE_TAG" ] || die "identificador da Release vazio"
 [ -n "$ASSET_NAME" ] || die "nome do asset ZIP vazio"
 [ -n "$ASSET_URL" ] || die "URL do asset ZIP vazia"
+
+if [ -n "$LIST_HTTP_ERROR" ]; then
+  ASSETS_HTML="$TMP_DIR/public-release-assets.html"
+  curl_public --max-time 45 "https://github.com/$OFFICIAL_REPOSITORY/releases/expanded_assets/$RELEASE_TAG" \
+    -o "$ASSETS_HTML" || die "não foi possível consultar os assets públicos da release Latest; nenhum pacote será instalado"
+  ZIP_SHA256="$(python3 - "$ASSETS_HTML" "$ASSET_URL" <<'PY'
+import re
+import sys
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import urlsplit
+
+source = Path(sys.argv[1])
+expected_url = sys.argv[2]
+expected_path = urlsplit(expected_url).path
+if source.stat().st_size > 2_000_000:
+    raise SystemExit("lista pública de assets inválida")
+
+class Assets(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.rows = []
+        self.matches = []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "li":
+            self.rows.append(([], []))
+        elif self.rows:
+            links, digests = self.rows[-1]
+            if tag == "a" and attrs.get("href") in (expected_url, expected_path):
+                links.append(attrs["href"])
+            elif tag == "clipboard-copy":
+                value = re.fullmatch(r"sha256:([a-fA-F0-9]{64})", attrs.get("value", ""))
+                if value:
+                    digests.append(value[1].lower())
+
+    def handle_endtag(self, tag):
+        if tag == "li" and self.rows:
+            links, digests = self.rows.pop()
+            if links:
+                self.matches.append((links, digests))
+
+page = Assets()
+page.feed(source.read_text(encoding="utf-8"))
+page.close()
+if (len(page.matches) != 1 or len(page.matches[0][0]) != 1
+        or len(page.matches[0][1]) != 1):
+    raise SystemExit("checksum único do ZIP oficial não encontrado no asset público")
+print(page.matches[0][1][0])
+PY
+)" || die "não foi possível validar o checksum publicado para o ZIP; nenhum pacote será instalado"
+fi
 
 if [ "${1:-}" = "--print-release" ]; then
   printf '%s\n' "$RELEASE_TAG"
@@ -142,7 +292,14 @@ chmod 755 "$DEB_DIR"
 
 echo "Release selecionada: $RELEASE_TAG"
 echo "Baixando ZIP: $ASSET_NAME"
-curl_common "$ASSET_URL" -o "$ZIP_PATH" || die "falha ao baixar o asset ZIP"
+if [ -n "$ZIP_SHA256" ]; then
+  curl_public "$ASSET_URL" -o "$ZIP_PATH" || die "falha ao baixar o asset ZIP"
+  printf '%s  %s\n' "$ZIP_SHA256" "$ZIP_PATH" | sha256sum -c - ||
+    die "o ZIP baixado não corresponde ao checksum publicado; nenhum pacote será instalado"
+else
+  # Explicit API overrides and private forks keep their existing credential path.
+  curl_common "$ASSET_URL" -o "$ZIP_PATH" || die "falha ao baixar o asset ZIP"
+fi
 chmod 644 "$ZIP_PATH"
 unzip -tq "$ZIP_PATH" || die "o ZIP baixado está inválido"
 unzip -q "$ZIP_PATH" -d "$DEB_DIR"
