@@ -142,11 +142,12 @@ jobs:
           mkdir -p .ci-bin
           cat > .ci-bin/clang <<'CLANG'
           #!/usr/bin/env bash
-          # The generated certificate bytes are assembly .incbin inputs.
-          # Do not reuse this object across ephemeral module-signing keys.
+          # ccache direct mode can miss assembler .incbin dependencies.
+          # Both system_certificates.S and the generated x86 piggy.S embed
+          # per-build bytes; never reuse any assembly object across builds.
           for arg; do
             case "$arg" in
-              certs/system_certificates.S|*/certs/system_certificates.S)
+              *.S|*.s|assembler|assembler-with-cpp|-xassembler|-xassembler-with-cpp)
                 exec /usr/bin/clang-18 "$@"
                 ;;
             esac
@@ -164,6 +165,7 @@ jobs:
           set -Eeuo pipefail
           chmod +x scripts/validate-dynamic-patches-local.sh
           scripts/validate-dynamic-patches-local.sh
+          python3 tests/test_manual_workflow_contract.py
           python3 scripts/apply-upstream-generic.py scripts/build-kernelnote-core.sh
           python3 scripts/apply-requested-patch-series.py scripts/build-kernelnote-core.sh
           python3 scripts/apply-latest-stable-series.py scripts/build-kernelnote-core.sh
