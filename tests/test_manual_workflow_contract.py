@@ -3,6 +3,10 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -73,6 +77,31 @@ class ManualWorkflowContractTests(unittest.TestCase):
         self.assertIn('gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false', release_step)
         self.assertNotIn('gh release view "$tag"', release_step)
         self.assertNotIn('--clobber', release_step)
+
+    def test_cached_clang_bypasses_all_assembly_including_x86_payload(self) -> None:
+        wrapper = WORKFLOW.split("<<'CLANG'\n", 1)[1].split("          CLANG\n", 1)[0]
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for name in ("clang-18", "ccache"):
+                stub = root / name
+                stub.write_text(f"#!/bin/sh\nprintf '%s\\n' {name} \"$@\"\n")
+                stub.chmod(0o755)
+            wrapper = textwrap.dedent(wrapper).replace("/usr/bin/clang-18", str(root / "clang-18"))
+            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}")
+            for args in (
+                ["-c", "certs/system_certificates.S"],
+                ["-c", "arch/x86/boot/compressed/piggy.S"],
+                ["-c", "/build/arch/x86/boot/compressed/piggy.S"],
+                ["-c", "some/file.s"],
+                ["-x", "assembler-with-cpp", "-c", "-"],
+                ["-xassembler", "-c", "-"],
+            ):
+                with self.subTest(args=args):
+                    actual = subprocess.check_output(["bash", "-c", wrapper, "clang", *args], env=env, text=True)
+                    self.assertEqual(actual.splitlines(), ["clang-18", *args])
+            args = ["-c", "kernel/sched/core.c"]
+            actual = subprocess.check_output(["bash", "-c", wrapper, "clang", *args], env=env, text=True)
+            self.assertEqual(actual.splitlines(), ["ccache", str(root / "clang-18"), *args])
 
     def test_wrapper_retains_zswap_parameters_during_nap_injection(self) -> None:
         wrapper = (ROOT / "scripts/build-kernelnote.sh").read_text(encoding="utf-8")
