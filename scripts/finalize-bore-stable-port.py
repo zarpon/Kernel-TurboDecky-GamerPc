@@ -221,7 +221,7 @@ _semantic_sched_ext_target = False
 def _is_linux_73_target(kernel_version: str) -> bool:
     match = _RC_VERSION_RE.fullmatch(kernel_version)
     return bool(match and match.group(1) == "7" and (
-        match.group(2) == "3" or kernel_version in {"7.4-rc1", "7.4-rc6", "7.4-rc7"}
+        match.group(2) == "3" or kernel_version in {"7.4-rc1", "7.4-rc6", "7.4-rc7", "7.4"}
     ))
 
 
@@ -272,7 +272,51 @@ def _reweight_task_implementation_semantic(text: str, label: str) -> str:
     )
 
 
+# This adapter is for a single pair of authenticated inputs. Future sources
+# exposing this ABI must not silently select the pre-7.0.5 nice-table shim.
+_BORE705_MAIN = "d6e685a264e7325ad657230cb05c1e25e53ea242ed18e92f517955eff98df3cd"
+_BORE705_COEX = "cdf138cdb94fcb4e2988bd7d2873a51522fdb7212ec314fde202facaf8210b5c"
+_BORE705_PORT = "a6e5b7e24ac6490dcf04e6c2c50ba82921aa4cd3d888e4ba718bcabc1b6c8d28"
+_BORE705_PATH = "patches/testing/0001-linux7.4-rc7-bore-7.0.5.patch"
+
+
+def _native_weight_port(lock_path, record, upstream_patch, kernel_version):
+    if kernel_version != "7.4":
+        return None
+    bore, bore_file = load_locked_bore(lock_path, kernel_version)
+    version = bore["project_version"]
+    if version != "7.0.5":
+        if b"load_weight_of_prio_bore" in bore_file.read_bytes():
+            raise _base.FinalizeError("unreviewed BORE native weight adapter for Linux 7.4")
+        return None
+
+    coex, coex_file = _base.load_locked_sched_ext(lock_path, kernel_version)
+    if (bore["sha256"] != _BORE705_MAIN or bore["kernel_target"] != "7.4-rc7"
+            or bore.get("selected_path") != _BORE705_PATH
+            or coex["sha256"] != _BORE705_COEX or record != coex
+            or upstream_patch.resolve() != coex_file):
+        raise _base.FinalizeError("Linux 7.4 BORE 7.0.5 native weight adapter input changed")
+
+    patch = _base.ROOT / "patches/bore/sched-ext-linux7.4-bore7.0.5.patch"
+    data = patch.read_bytes()
+    digest = _base.hashlib.sha256(data).hexdigest()
+    if digest != _BORE705_PORT:
+        raise _base.FinalizeError("reviewed Linux 7.4 BORE 7.0.5 sched_ext adapter changed")
+    output = "files/01-bore-sched-ext-coexistence-fix-linux7.4-port.patch"
+    port = {
+        "adapter": "linux7.4-bore7.0.5-native-weight-reweight-task-fair",
+        "kernel_target": kernel_version, "output": output, "sha256": digest,
+        "size": len(data), "source_sha256": coex["sha256"], "bore_sha256": bore["sha256"],
+    }
+    _base.write_port(lock_path, output, data)
+    _base.update_compatibility_lock(lock_path, "bore_sched_ext_coexistence", coex["sha256"], port)
+    return port
+
+
 def materialize_sched_ext_port(lock_path, record, upstream_patch, kernel_version):
+    native = _native_weight_port(lock_path, record, upstream_patch, kernel_version)
+    if native is not None:
+        return native
     global _semantic_sched_ext_target
     previous = _semantic_sched_ext_target
     semantic_target = _is_linux_73_target(kernel_version)
@@ -285,7 +329,7 @@ def materialize_sched_ext_port(lock_path, record, upstream_patch, kernel_version
             source_sha256 = str(record["sha256"])
             port_record["adapter"] = (
                 f"linux{kernel_version}-sched-ext-reweight-task-fair"
-                if kernel_version in {"7.4-rc6", "7.4-rc7"}
+                if kernel_version in {"7.4-rc6", "7.4-rc7", "7.4"}
                 else "linux7.3-sched-ext-reweight-task-fair"
             )
             _base.update_compatibility_lock(

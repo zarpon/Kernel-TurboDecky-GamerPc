@@ -1,4 +1,4 @@
-"""Prefer native firmware patches and permit only the reviewed RC fallback."""
+"""Prefer native firmware patches and permit fallback on explicitly reviewed kernel targets only."""
 import hashlib
 import tempfile
 import unittest
@@ -22,6 +22,7 @@ class ReviewedHttpPatchTests(unittest.TestCase):
         }}}
         records = self.manifest["components"]["firmware_name"]["reviewed_http_fallbacks"]
         records["7.4-rc7"] = dict(records["7.4-rc6"])
+        records["7.4"] = dict(records["7.4-rc6"])
 
     def resolve(self, side_effect, version="7.4-rc6"):
         with tempfile.TemporaryDirectory() as d:
@@ -39,7 +40,7 @@ class ReviewedHttpPatchTests(unittest.TestCase):
         self.assertEqual(self.urls, [self.native])
         self.assertEqual(record["selection"], "first-valid")
 
-    def test_missing_native_uses_pinned_patch_for_exact_rc_only(self):
+    def test_missing_native_uses_pinned_patch_for_exact_reviewed_targets_only(self):
         record = self.resolve([self.base.PatchNotFound("404"), self.firmware])
         self.assertEqual(self.urls, [self.native, self.previous])
         self.assertEqual(record["selection"], "reviewed-http-fallback")
@@ -48,8 +49,13 @@ class ReviewedHttpPatchTests(unittest.TestCase):
         rc7 = self.resolve([self.base.PatchNotFound("404"), self.firmware], "7.4-rc7")
         self.assertEqual(rc7["kernel_target"], "7.4-rc7")
         self.assertEqual(rc7["selection"], "reviewed-http-fallback")
-        with self.assertRaises(self.base.ResolverError):
-            self.resolve([self.base.PatchNotFound("404")], "7.4-rc8")
+        final_74 = self.resolve([self.base.PatchNotFound("404"), self.firmware], "7.4")
+        self.assertEqual(self.urls, [self.native, self.previous])
+        self.assertEqual(final_74["kernel_target"], "7.4")
+        self.assertEqual(final_74["selection"], "reviewed-http-fallback")
+        for target in ("7.4-rc8", "7.4.1"):
+            with self.subTest(target=target), self.assertRaises(self.base.ResolverError):
+                self.resolve([self.base.PatchNotFound("404")], target)
         self.assertEqual(self.urls, [self.native])
 
     def test_transport_errors_and_bad_native_do_not_trigger_fallback(self):

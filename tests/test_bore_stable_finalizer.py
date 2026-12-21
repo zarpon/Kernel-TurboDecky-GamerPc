@@ -5,6 +5,8 @@ import hashlib
 import importlib.util
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -233,6 +235,112 @@ class BoreStableFinalizerTests(unittest.TestCase):
             self.assertIn('files/01-bore-sched-ext-coexistence-fix-linux7.1.5-port.patch', result)
             self.assertNotIn("6.8.0-rc1", result)
             self.assertNotIn("7.1.4-sched-ext", result)
+
+    def test_final_linux_74_reuses_reviewed_sched_ext_semantics(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            lock, _, record = self.make_lock(root, kernel_version="7.4",
+                                            source_target="7.4-rc7", project_version="7.0.4")
+            source = lock.parent / str(record["output"])
+            port = finalizer.materialize_sched_ext_port(lock, record, source, "7.4")
+            self.assertEqual(port["adapter"], "linux7.4-sched-ext-reweight-task-fair")
+            self.assertEqual(port["source_sha256"], record["sha256"])
+            self.assertIn("reweight_task_fair(task_rq(p), p, &lw)", (lock.parent / port["output"]).read_text())
+
+    def test_linux74_native_weight_port_is_bound_to_both_inputs(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            lock, bore, coex = self.make_lock(Path(directory), kernel_version="7.4",
+                                              source_target="7.4-rc7", project_version="7.0.5")
+            records = json.loads(lock.read_text())
+            records["components"]["bore"]["selected_path"] = finalizer._BORE705_PATH
+            lock.write_text(json.dumps(records))
+            cofile = lock.parent / str(coex["output"])
+            # A valid, internally consistent lock for unreviewed bytes is not enough.
+            with self.assertRaisesRegex(finalizer.FinalizeError, "input changed"):
+                finalizer.materialize_sched_ext_port(lock, coex, cofile, "7.4")
+            with mock.patch.object(finalizer, "_BORE705_MAIN", bore["sha256"]):
+                with self.assertRaisesRegex(finalizer.FinalizeError, "input changed"):
+                    finalizer.materialize_sched_ext_port(lock, coex, cofile, "7.4")
+                with mock.patch.object(finalizer, "_BORE705_COEX", coex["sha256"]):
+                    with mock.patch.object(finalizer, "_BORE705_PORT", "0" * 64):
+                        with self.assertRaisesRegex(finalizer.FinalizeError, "adapter changed"):
+                            finalizer.materialize_sched_ext_port(lock, coex, cofile, "7.4")
+                    port = finalizer.materialize_sched_ext_port(lock, coex, cofile, "7.4")
+            self.assertEqual(port["bore_sha256"], bore["sha256"])
+            self.assertEqual(port["source_sha256"], coex["sha256"])
+            out = (lock.parent / port["output"]).read_bytes()
+            self.assertEqual(hashlib.sha256(out).hexdigest(), finalizer._BORE705_PORT)
+            self.assertIn(b"load_weight_of_prio_bore(clamp_t(int, prio, 0, last), &lw)", out)
+            self.assertIn(b"reweight_task_fair(task_rq(p), p, &lw)", out)
+            self.assertNotIn(b"sched_prio_to_weight[prio]", out)
+            self.assertEqual(json.loads(lock.read_text())["components"]
+                             ["bore_sched_ext_coexistence"]["compatibility_port"], port)
+
+    @unittest.skipUnless(shutil.which("cc"), "C compiler required for the fair adapter contract")
+    def test_native_shim_dispatches_arch_specific_priority_and_weight_pair(self) -> None:
+        # Compile the actual checked-in shim with a narrow scheduler test double.
+        patch = (ROOT / "patches/bore/sched-ext-linux7.4-bore7.0.5.patch").read_text()
+        fair = finalizer._base.patch_section(patch, "kernel/sched/fair.c", "test")
+        helper = "\n".join(line[1:] for line in fair.splitlines()
+                           if line.startswith("+") and not line.startswith("+++"))
+        preamble = """
+#define CONFIG_SCHED_BORE 1
+#define IS_ENABLED(x) (x)
+#define NICE_WIDTH 40
+#define clamp_t(t,x,l,h) ((t)(x) < (t)(l) ? (t)(l) : (t)(x) > (t)(h) ? (t)(h) : (t)(x))
+struct load_weight { unsigned long weight; unsigned inv_weight; };
+struct rq { int id; }; struct task_struct { struct rq rq; };
+#define task_rq(p) (&(p)->rq)
+static unsigned issued, consumed;
+static int seen_prio;
+static struct task_struct *seen_task;
+static struct rq *seen_rq;
+static struct load_weight seen_weight;
+static void load_weight_of_prio_bore(int i, struct load_weight *v)
+{
+    issued++; seen_prio=i; v->weight=1000+i; v->inv_weight=2000+i;
+}
+static void reweight_task_fair(struct rq *rq, struct task_struct *p, const struct load_weight *v)
+{
+    consumed++; seen_task=p; seen_rq=rq; seen_weight=*v;
+}
+"""
+        checks = """
+int main(void) {
+    struct task_struct p = {{0}}; int hi = CONFIG_64BIT ? 46 : 39;
+    for (int i=-1; i<=hi+1; ++i) {
+        int expect=i<0?0:i>hi?hi:i;
+        reweight_task(&p,i);
+        if (issued!=(unsigned)(i+2) || consumed!=issued || seen_task!=&p ||
+            seen_rq!=&p.rq || seen_prio!=expect ||
+            seen_weight.weight!=1000u+(unsigned)expect ||
+            seen_weight.inv_weight!=2000u+(unsigned)expect) return 1;
+    }
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "contract.c"
+            path.write_text(preamble + helper + checks)
+            exe = path.with_suffix("")
+            for config64 in (0, 1):
+                with self.subTest(config64=config64):
+                    subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                                    f"-DCONFIG_64BIT={config64}", str(path), "-o", str(exe)], check=True)
+                    subprocess.run([str(exe)], check=True)
+
+    def test_new_native_weight_abi_does_not_inherit_legacy_adapter(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            lock, bore, coex = self.make_lock(Path(directory), kernel_version="7.4",
+                                              source_target="7.4-rc7", project_version="7.0.6")
+            path = lock.parent / str(bore["output"])
+            data = path.read_bytes() + b"+extern void load_weight_of_prio_bore(int, void *);\n"
+            path.write_bytes(data)
+            records = json.loads(lock.read_text())
+            records["components"]["bore"].update(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+            lock.write_text(json.dumps(records))
+            with self.assertRaisesRegex(finalizer.FinalizeError, "unreviewed BORE native weight"):
+                finalizer.materialize_sched_ext_port(lock, coex, lock.parent / str(coex["output"]), "7.4")
 
     def test_sched_ext_structural_change_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
