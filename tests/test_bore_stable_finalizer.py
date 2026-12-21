@@ -234,6 +234,17 @@ class BoreStableFinalizerTests(unittest.TestCase):
             self.assertNotIn("6.8.0-rc1", result)
             self.assertNotIn("7.1.4-sched-ext", result)
 
+    def test_final_linux_74_reuses_reviewed_sched_ext_semantics(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            lock, _, record = self.make_lock(root, kernel_version="7.4",
+                                            source_target="7.4-rc7", project_version="7.0.4")
+            source = lock.parent / str(record["output"])
+            port = finalizer.materialize_sched_ext_port(lock, record, source, "7.4")
+            self.assertEqual(port["adapter"], "linux7.4-sched-ext-reweight-task-fair")
+            self.assertEqual(port["source_sha256"], record["sha256"])
+            self.assertIn("reweight_task_fair(task_rq(p), p, &lw)", (lock.parent / port["output"]).read_text())
+
     def test_sched_ext_structural_change_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             lock_path, _record, _sched_ext = self.make_lock(Path(directory))

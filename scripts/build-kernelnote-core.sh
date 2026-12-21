@@ -351,17 +351,21 @@ apply_adios_patch() {
 apply_iommu_perfopt_patch() {
   local file="$1"
 
-  if [[ "$KERNEL_VERSION" == "7.4-rc6" || "$KERNEL_VERSION" == "7.4-rc7" ]]; then
+  if [[ "$KERNEL_VERSION" == "7.4-rc6" || "$KERNEL_VERSION" == "7.4-rc7" || "$KERNEL_VERSION" == "7.4" ]]; then
     # Linux b32ecac779bba made AMD PerfOpt native for eligible integrated
     # GPUs in the identity domain. Do not reapply v3's unconditional early
     # enable: upstream clears bypass before translated/blocked attachments.
-    # Hash the reviewed official rc6/rc7 worktree blobs. In rc7 only the
-    # amdgpu driver changed here (suspend/hibernation and ioctl handling);
-    # the four IOMMU files including identity-domain behavior are unchanged.
+    # Hash the reviewed worktree blobs for v7.4-rc6, v7.4-rc7 and v7.4.
+    # In rc7 only the amdgpu driver changed in this set. On v7.4
+    # (87b69755cfd3), only the interrupt callback in AMD IOMMU init.c changed
+    # from rc7. The native PerfOpt and domain attach behavior stays intact.
     local expected path actual
     while read -r expected path; do
-      if [[ "$KERNEL_VERSION" == "7.4-rc7" && "$path" == drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c ]]; then
+      if [[ "$path" == drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c &&
+            ( "$KERNEL_VERSION" == "7.4-rc7" || "$KERNEL_VERSION" == "7.4" ) ]]; then
         expected=5bd34ee2717b13ec3fcae86f7ca485f7a771bee4
+      elif [[ "$KERNEL_VERSION" == "7.4" && "$path" == drivers/iommu/amd/init.c ]]; then
+        expected=69f38ca8ff87006b0baea57d759baeca0622e4d2
       fi
       if ! actual="$(git hash-object -- "$path")" || [[ "$actual" != "$expected" ]]; then
         echo "Reviewed native AMD IOMMU PerfOpt source changed: $path" >&2
