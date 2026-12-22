@@ -248,28 +248,34 @@ class BoreStableFinalizerTests(unittest.TestCase):
             self.assertIn("reweight_task_fair(task_rq(p), p, &lw)", (lock.parent / port["output"]).read_text())
 
     def test_linux74_native_weight_port_is_bound_to_both_inputs(self) -> None:
+        for version, suffix in (("7.0.5", "705"), ("7.0.6", "706")):
+            with self.subTest(version=version):
+                self.check_linux74_native_weight_port(version, suffix)
+
+    def check_linux74_native_weight_port(self, version: str, suffix: str) -> None:
         with tempfile.TemporaryDirectory() as directory:
             lock, bore, coex = self.make_lock(Path(directory), kernel_version="7.4",
-                                              source_target="7.4-rc7", project_version="7.0.5")
+                                              source_target="7.4-rc7", project_version=version)
             records = json.loads(lock.read_text())
-            records["components"]["bore"]["selected_path"] = finalizer._BORE705_PATH
+            records["components"]["bore"]["selected_path"] = getattr(finalizer, f"_BORE{suffix}_PATH")
             lock.write_text(json.dumps(records))
             cofile = lock.parent / str(coex["output"])
             # A valid, internally consistent lock for unreviewed bytes is not enough.
             with self.assertRaisesRegex(finalizer.FinalizeError, "input changed"):
                 finalizer.materialize_sched_ext_port(lock, coex, cofile, "7.4")
-            with mock.patch.object(finalizer, "_BORE705_MAIN", bore["sha256"]):
+            with mock.patch.object(finalizer, f"_BORE{suffix}_MAIN", bore["sha256"]):
                 with self.assertRaisesRegex(finalizer.FinalizeError, "input changed"):
                     finalizer.materialize_sched_ext_port(lock, coex, cofile, "7.4")
                 with mock.patch.object(finalizer, "_BORE705_COEX", coex["sha256"]):
-                    with mock.patch.object(finalizer, "_BORE705_PORT", "0" * 64):
+                    with mock.patch.object(finalizer, f"_BORE{suffix}_PORT", "0" * 64):
                         with self.assertRaisesRegex(finalizer.FinalizeError, "adapter changed"):
                             finalizer.materialize_sched_ext_port(lock, coex, cofile, "7.4")
                     port = finalizer.materialize_sched_ext_port(lock, coex, cofile, "7.4")
+            self.assertEqual(port["adapter"], f"linux7.4-bore{version}-native-weight-reweight-task-fair")
             self.assertEqual(port["bore_sha256"], bore["sha256"])
             self.assertEqual(port["source_sha256"], coex["sha256"])
             out = (lock.parent / port["output"]).read_bytes()
-            self.assertEqual(hashlib.sha256(out).hexdigest(), finalizer._BORE705_PORT)
+            self.assertEqual(hashlib.sha256(out).hexdigest(), getattr(finalizer, f"_BORE{suffix}_PORT"))
             self.assertIn(b"load_weight_of_prio_bore(clamp_t(int, prio, 0, last), &lw)", out)
             self.assertIn(b"reweight_task_fair(task_rq(p), p, &lw)", out)
             self.assertNotIn(b"sched_prio_to_weight[prio]", out)
@@ -332,7 +338,7 @@ int main(void) {
     def test_new_native_weight_abi_does_not_inherit_legacy_adapter(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             lock, bore, coex = self.make_lock(Path(directory), kernel_version="7.4",
-                                              source_target="7.4-rc7", project_version="7.0.6")
+                                              source_target="7.4-rc7", project_version="7.0.7")
             path = lock.parent / str(bore["output"])
             data = path.read_bytes() + b"+extern void load_weight_of_prio_bore(int, void *);\n"
             path.write_bytes(data)
