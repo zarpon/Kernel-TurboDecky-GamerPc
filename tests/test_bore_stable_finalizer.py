@@ -248,7 +248,7 @@ class BoreStableFinalizerTests(unittest.TestCase):
             self.assertIn("reweight_task_fair(task_rq(p), p, &lw)", (lock.parent / port["output"]).read_text())
 
     def test_linux74_native_weight_port_is_bound_to_both_inputs(self) -> None:
-        for version, suffix in (("7.0.5", "705"), ("7.0.6", "706")):
+        for version, suffix in (("7.0.5", "705"), ("7.0.6", "706"), ("7.1.0", "710")):
             with self.subTest(version=version):
                 self.check_linux74_native_weight_port(version, suffix)
 
@@ -276,7 +276,8 @@ class BoreStableFinalizerTests(unittest.TestCase):
             self.assertEqual(port["source_sha256"], coex["sha256"])
             out = (lock.parent / port["output"]).read_bytes()
             self.assertEqual(hashlib.sha256(out).hexdigest(), getattr(finalizer, f"_BORE{suffix}_PORT"))
-            self.assertIn(b"load_weight_of_prio_bore(clamp_t(int, prio, 0, last), &lw)", out)
+            helper = b"bore_load_weight" if version == "7.1.0" else b"load_weight_of_prio_bore"
+            self.assertIn(helper + b"(clamp_t(int, prio, 0, last), &lw)", out)
             self.assertIn(b"reweight_task_fair(task_rq(p), p, &lw)", out)
             self.assertNotIn(b"sched_prio_to_weight[prio]", out)
             self.assertEqual(json.loads(lock.read_text())["components"]
