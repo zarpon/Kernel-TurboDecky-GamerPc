@@ -1,0 +1,43 @@
+From cdf138cdb94fcb4e2988bd7d2873a51522fdb721 Mon Sep 17 00:00:00 2001
+From: TurboDecky Compatibility <noreply@localhost>
+Date: Thu, 1 Jan 1970 00:00:00 +0000
+Subject: [PATCH] sched: adapt locked sched-ext coexistence fix to Linux 7.4
+
+Use the native BORE 7.1.0 weight and inverse-weight mapping for the
+reviewed 7.4 final target; retain fair's single reweight operation.
+
+Upstream-sha256: cdf138cdb94fcb4e2988bd7d2873a51522fdb7212ec314fde202facaf8210b5c
+BORE-base-sha256: b15e75fb33d6524dccaf86bdef4cc5b7b2ada7ab8d5708b2b284236749119e41
+
+diff --git a/include/linux/sched/bore.h b/include/linux/sched/bore.h
+index cd30599e5520bda98802d5ec886594a4ceb325be..82840254a101a954560314f6098fe708022fea60 100644
+--- a/include/linux/sched/bore.h
++++ b/include/linux/sched/bore.h
+@@ -57,6 +57,7 @@ static inline bool bore_futex_waiting(struct task_struct *p)
+  * the root cfs_rq).  reweight_task_fair() is the single entry point that keeps
+  * both halves consistent, so BORE drives that instead.
+  */
++extern void reweight_task(struct task_struct *p, int prio);
+ extern void reweight_task_fair(struct rq *rq, struct task_struct *p,
+ 			       const struct load_weight *lw);
+ #else
+diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
+index a0bc7393c134f28232f79647caa83d196b9998ea..fcd1033c23952096347e1840a6552cf4f0bd9e7f 100644
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -16140,3 +16140,15 @@ __init void init_sched_fair_class(void)
+ 	zalloc_cpumask_var(&nohz.idle_cpus_mask, GFP_NOWAIT);
+ #endif
+ }
++
++#ifdef CONFIG_SCHED_BORE
++void reweight_task(struct task_struct *p, int prio)
++{
++	/* BORE 7.1.0 adds seven effective priority levels only on 64-bit. */
++	const int last = NICE_WIDTH - 1 + (IS_ENABLED(CONFIG_64BIT) ? 7 : 0);
++	struct load_weight lw;
++
++	bore_load_weight(clamp_t(int, prio, 0, last), &lw);
++	reweight_task_fair(task_rq(p), p, &lw);
++}
++#endif /* CONFIG_SCHED_BORE */

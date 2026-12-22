@@ -281,6 +281,9 @@ _BORE705_PATH = "patches/testing/0001-linux7.4-rc7-bore-7.0.5.patch"
 _BORE706_MAIN = "e7d5730aaf96ccbdbc284d5c7dedfad03ac9adcd38248928c8da5d536557b561"
 _BORE706_PORT = "7291d3d2ff93deab4585d43af492e3055b7394ee3ad22dd23eff6e891dff8214"
 _BORE706_PATH = "patches/stable/0001-linux7.4-rc7-bore-7.0.6.patch"
+_BORE710_MAIN = "b15e75fb33d6524dccaf86bdef4cc5b7b2ada7ab8d5708b2b284236749119e41"
+_BORE710_PORT = "5d2e389a9c7821480f5fbe5a09bd90014c865f4933c4c926550f96a0838833ca"
+_BORE710_PATH = "patches/testing/0001-linux7.4-rc7-bore-7.1.0.patch"
 
 
 def _native_weight_port(lock_path, record, upstream_patch, kernel_version):
@@ -291,9 +294,10 @@ def _native_weight_port(lock_path, record, upstream_patch, kernel_version):
     reviewed = {
         "7.0.5": (_BORE705_MAIN, _BORE705_PATH, _BORE705_PORT),
         "7.0.6": (_BORE706_MAIN, _BORE706_PATH, _BORE706_PORT),
+        "7.1.0": (_BORE710_MAIN, _BORE710_PATH, _BORE710_PORT),
     }.get(version)
     if reviewed is None:
-        if b"load_weight_of_prio_bore" in bore_file.read_bytes():
+        if any(symbol in bore_file.read_bytes() for symbol in (b"load_weight_of_prio_bore", b"bore_load_weight")):
             raise _base.FinalizeError("unreviewed BORE native weight adapter for Linux 7.4")
         return None
 
