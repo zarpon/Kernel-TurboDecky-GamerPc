@@ -278,6 +278,9 @@ _BORE705_MAIN = "d6e685a264e7325ad657230cb05c1e25e53ea242ed18e92f517955eff98df3c
 _BORE705_COEX = "cdf138cdb94fcb4e2988bd7d2873a51522fdb7212ec314fde202facaf8210b5c"
 _BORE705_PORT = "a6e5b7e24ac6490dcf04e6c2c50ba82921aa4cd3d888e4ba718bcabc1b6c8d28"
 _BORE705_PATH = "patches/testing/0001-linux7.4-rc7-bore-7.0.5.patch"
+_BORE706_MAIN = "e7d5730aaf96ccbdbc284d5c7dedfad03ac9adcd38248928c8da5d536557b561"
+_BORE706_PORT = "7291d3d2ff93deab4585d43af492e3055b7394ee3ad22dd23eff6e891dff8214"
+_BORE706_PATH = "patches/stable/0001-linux7.4-rc7-bore-7.0.6.patch"
 
 
 def _native_weight_port(lock_path, record, upstream_patch, kernel_version):
@@ -285,26 +288,31 @@ def _native_weight_port(lock_path, record, upstream_patch, kernel_version):
         return None
     bore, bore_file = load_locked_bore(lock_path, kernel_version)
     version = bore["project_version"]
-    if version != "7.0.5":
+    reviewed = {
+        "7.0.5": (_BORE705_MAIN, _BORE705_PATH, _BORE705_PORT),
+        "7.0.6": (_BORE706_MAIN, _BORE706_PATH, _BORE706_PORT),
+    }.get(version)
+    if reviewed is None:
         if b"load_weight_of_prio_bore" in bore_file.read_bytes():
             raise _base.FinalizeError("unreviewed BORE native weight adapter for Linux 7.4")
         return None
 
+    main_hash, selected_path, port_hash = reviewed
     coex, coex_file = _base.load_locked_sched_ext(lock_path, kernel_version)
-    if (bore["sha256"] != _BORE705_MAIN or bore["kernel_target"] != "7.4-rc7"
-            or bore.get("selected_path") != _BORE705_PATH
+    if (bore["sha256"] != main_hash or bore["kernel_target"] != "7.4-rc7"
+            or bore.get("selected_path") != selected_path
             or coex["sha256"] != _BORE705_COEX or record != coex
             or upstream_patch.resolve() != coex_file):
-        raise _base.FinalizeError("Linux 7.4 BORE 7.0.5 native weight adapter input changed")
+        raise _base.FinalizeError(f"Linux 7.4 BORE {version} native weight adapter input changed")
 
-    patch = _base.ROOT / "patches/bore/sched-ext-linux7.4-bore7.0.5.patch"
+    patch = _base.ROOT / f"patches/bore/sched-ext-linux7.4-bore{version}.patch"
     data = patch.read_bytes()
     digest = _base.hashlib.sha256(data).hexdigest()
-    if digest != _BORE705_PORT:
-        raise _base.FinalizeError("reviewed Linux 7.4 BORE 7.0.5 sched_ext adapter changed")
+    if digest != port_hash:
+        raise _base.FinalizeError(f"reviewed Linux 7.4 BORE {version} sched_ext adapter changed")
     output = "files/01-bore-sched-ext-coexistence-fix-linux7.4-port.patch"
     port = {
-        "adapter": "linux7.4-bore7.0.5-native-weight-reweight-task-fair",
+        "adapter": f"linux7.4-bore{version}-native-weight-reweight-task-fair",
         "kernel_target": kernel_version, "output": output, "sha256": digest,
         "size": len(data), "source_sha256": coex["sha256"], "bore_sha256": bore["sha256"],
     }

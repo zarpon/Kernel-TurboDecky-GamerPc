@@ -1,0 +1,37 @@
+From cdf138cdb94fcb4e2988bd7d2873a51522fdb721 Mon Sep 17 00:00:00 2001
+From: TurboDecky Compatibility <noreply@localhost>
+Date: Thu, 1 Jan 1970 00:00:00 +0000
+Subject: [PATCH] sched: adapt locked sched-ext coexistence fix to Linux 7.4
+
+Use the native BORE 7.0.6 weight and inverse-weight mapping for the
+reviewed 7.4 final target; retain fair's single reweight operation.
+
+Upstream-sha256: cdf138cdb94fcb4e2988bd7d2873a51522fdb7212ec314fde202facaf8210b5c
+BORE-base-sha256: e7d5730aaf96ccbdbc284d5c7dedfad03ac9adcd38248928c8da5d536557b561
+
+diff --git a/include/linux/sched/bore.h b/include/linux/sched/bore.h
+index f3769b570b0c8322a4a2d40dbad6f728451db60b..d3c51d97b5f7e00610083e6fda89ac39b357a259 100644
+--- a/include/linux/sched/bore.h
++++ b/include/linux/sched/bore.h
+@@ -61,2 +61,3 @@ extern int  sched_credit_cap_us_update_handler(const struct ctl_table *table,
+  */
++extern void reweight_task(struct task_struct *p, int prio);
+ extern void reweight_task_fair(struct rq *rq, struct task_struct *p,
+diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
+index d3a58e6f74d9b63683d5c5cb97588a5b141b5527..699d6ff398ad7c629506b5b299d431393af5ac96 100644
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -16160 +16160,13 @@ __init void init_sched_fair_class(void)
+ }
++
++#ifdef CONFIG_SCHED_BORE
++void reweight_task(struct task_struct *p, int prio)
++{
++	/* BORE 7.0.6 adds seven effective priority levels only on 64-bit. */
++	const int last = NICE_WIDTH - 1 + (IS_ENABLED(CONFIG_64BIT) ? 7 : 0);
++	struct load_weight lw;
++
++	load_weight_of_prio_bore(clamp_t(int, prio, 0, last), &lw);
++	reweight_task_fair(task_rq(p), p, &lw);
++}
++#endif /* CONFIG_SCHED_BORE */
