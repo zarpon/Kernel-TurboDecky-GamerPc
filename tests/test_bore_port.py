@@ -34,6 +34,24 @@ class BoreLinuxPortTests(unittest.TestCase):
         self.assertIn("--dry-run", function)
         self.assertIn("--fuzz=0", function)
 
+    def test_bore_runtime_revision_guard_accepts_only_current_or_base_banner(self) -> None:
+        core = CORE.read_text(encoding="utf-8")
+        function = re.search(r"(?ms)^validate_bore_runtime_version\(\) \{\n.*?^\}\n", core)
+        self.assertIsNotNone(function)
+        script = "set -Eeuo pipefail\n" + function.group(0) + 'validate_bore_runtime_version "$1"\n'
+        with tempfile.TemporaryDirectory() as directory:
+            header = Path(directory) / "bore.h"
+            for release, banner, accepted in (
+                ("7.1.0r2", "7.1.0", True), ("7.1.0r2", "7.1.0r2", True),
+                ("7.1.0r2", "7.1.0r3", False), ("7.1.0r2", "7.0.9", False),
+                ("7.1.0-rc1", "7.1.0", False),
+            ):
+                with self.subTest(release=release, banner=banner):
+                    header.write_text(f'#define SCHED_BORE_VERSION  "{banner}"\n')
+                    result = subprocess.run(["bash", "-c", script, "bore-test", str(header)],
+                                            env=dict(os.environ, BORE_PORT_VERSION=release), check=False)
+                    self.assertEqual(result.returncode == 0, accepted)
+
     def test_sched_ext_coexistence_is_lock_only_and_applied_after_bore(self) -> None:
         core = CORE.read_text(encoding="utf-8")
         self.assertIn(f'BORE_SCHED_EXT_REPO="{LOCK}"', core)
