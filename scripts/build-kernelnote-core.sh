@@ -98,6 +98,14 @@ fetch_cast_testing_patch() {
     echo "Acquisition: authenticated current-upstream lock; no local fallback"
   } | tee "$LOGDIR/02-lru-cast-provenance.txt"
 }
+validate_bore_runtime_version() {
+  # Keep the full patch revision in the lock and subject. Upstream rN
+  # revisions may keep the base version in SCHED_BORE_VERSION.
+  local base_version="${BORE_PORT_VERSION%r[0-9]*}"
+  grep -Fq -e "SCHED_BORE_VERSION  \"$BORE_PORT_VERSION\"" \
+    -e "SCHED_BORE_VERSION  \"$base_version\"" "$1"
+}
+
 fetch_bore_source() {
   local upstream_sha256
 
@@ -113,7 +121,7 @@ fetch_bore_source() {
   git -C "$BORE_DIR" show "FETCH_HEAD:$BORE_PATCH_PATH" > "$BORE_UPSTREAM_PATCH"
   test -s "$BORE_UPSTREAM_PATCH"
   grep -Fq 'diff --git a/kernel/sched/bore.c b/kernel/sched/bore.c' "$BORE_UPSTREAM_PATCH"
-  grep -Fq "SCHED_BORE_VERSION  \"$BORE_PORT_VERSION\"" "$BORE_UPSTREAM_PATCH"
+  validate_bore_runtime_version "$BORE_UPSTREAM_PATCH"
   grep -Fq 'sched_bore' "$BORE_UPSTREAM_PATCH"
   upstream_sha256="$(sha256sum "$BORE_UPSTREAM_PATCH" | awk '{print $1}')"
   if [[ "$upstream_sha256" != "$BORE_PORT_UPSTREAM_SHA256" ]]; then
@@ -260,7 +268,7 @@ apply_bore_patch() {
   grep -Fq 'struct bore_ctx' include/linux/sched.h
   grep -Fq 'sched_bore' kernel/sched/fair.c
   grep -Fq 'CONFIG_SCHED_BORE' kernel/sched/Makefile
-  grep -Fq "SCHED_BORE_VERSION  \"$BORE_PORT_VERSION\"" include/linux/sched/bore.h
+  validate_bore_runtime_version include/linux/sched/bore.h
   echo "==> BORE $BORE_PORT_VERSION Linux port applied successfully"
 }
 

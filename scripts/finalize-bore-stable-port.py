@@ -112,9 +112,15 @@ def load_locked_bore(lock_path: Path, kernel_version: str):
         raise _base.FinalizeError(
             "locked BORE patch subject does not match the locked kernel target/project version"
         )
+    # Upstream revision tags (rN) refine a patch, but the C banner may retain
+    # the base version. Do not substitute the banner for the authenticated
+    # release version in the lock, subject, or provenance.
+    base_version = re.sub(r"r[0-9]+$", "", version)
+    allowed_versions = {version, base_version}
+    header_versions = re.findall(r'^\+\s*#define\s+SCHED_BORE_VERSION\s+"([^"]+)"\s*$', text, re.MULTILINE)
+    if len(header_versions) != 1 or header_versions[0] not in allowed_versions:
+        raise _base.FinalizeError("locked BORE runtime header version does not match the release or its base")
     required = (
-        "SCHED_BORE_VERSION",
-        f'"{version}"',
         "diff --git a/kernel/sched/bore.c b/kernel/sched/bore.c",
         "sched_bore",
     )
@@ -285,6 +291,10 @@ _BORE710_MAIN = "b15e75fb33d6524dccaf86bdef4cc5b7b2ada7ab8d5708b2b284236749119e4
 _BORE710_PORT = "d0119f151b95c5edb96dc9f7c54a3f670b747daffa6efd6d5db276f9f2abc725"
 _BORE710_PATH = "patches/testing/0001-linux7.4-rc7-bore-7.1.0.patch"
 
+_BORE710R2_MAIN = "53bda10613adc73789baa056f4de18c34ce48b0e24388afc737e0bc420ce9e7c"
+_BORE710R2_PORT = "e87fb3b7b953021a8ee6301f67dcc622826adfacffc6782418669a7f4c52cbcb"
+_BORE710R2_PATH = "patches/testing/0001-linux7.4-rc7-bore-7.1.0r2.patch"
+
 
 def _native_weight_port(lock_path, record, upstream_patch, kernel_version):
     if kernel_version != "7.4":
@@ -295,6 +305,7 @@ def _native_weight_port(lock_path, record, upstream_patch, kernel_version):
         "7.0.5": (_BORE705_MAIN, _BORE705_PATH, _BORE705_PORT),
         "7.0.6": (_BORE706_MAIN, _BORE706_PATH, _BORE706_PORT),
         "7.1.0": (_BORE710_MAIN, _BORE710_PATH, _BORE710_PORT),
+        "7.1.0r2": (_BORE710R2_MAIN, _BORE710R2_PATH, _BORE710R2_PORT),
     }.get(version)
     if reviewed is None:
         if any(symbol in bore_file.read_bytes() for symbol in (b"load_weight_of_prio_bore", b"bore_load_weight")):
@@ -309,8 +320,24 @@ def _native_weight_port(lock_path, record, upstream_patch, kernel_version):
             or upstream_patch.resolve() != coex_file):
         raise _base.FinalizeError(f"Linux 7.4 BORE {version} native weight adapter input changed")
 
-    patch = _base.ROOT / f"patches/bore/sched-ext-linux7.4-bore{version}.patch"
+    # r2 replaced the old variable-locality prefetch with upstream x86-64
+    # instructions and constant builtin fallbacks. Retain only the reviewed
+    # sched_ext declaration and fair.c adapter from the unchanged ABI.
+    template_version = "7.1.0" if version == "7.1.0r2" else version
+    patch = _base.ROOT / f"patches/bore/sched-ext-linux7.4-bore{template_version}.patch"
     data = patch.read_bytes()
+    if version == "7.1.0r2":
+        boundary = b"diff --git a/kernel/sched/bore.c b/kernel/sched/bore.c\n"
+        if _base.hashlib.sha256(data).hexdigest() != _BORE710_PORT or data.count(boundary) != 1:
+            raise _base.FinalizeError("reviewed pre-r2 BORE sched_ext adapter template changed")
+        data = (
+            data.split(boundary, 1)[0]
+            .replace(b"native BORE 7.1.0 weight", b"native BORE 7.1.0r2 weight", 1)
+            .replace(b"Also preserve the upstream prefetch hints with literal locality values.",
+                     b"Leave the r2 prefetch implementation unchanged.", 1)
+            .replace(b"BORE-base-sha256: " + _BORE710_MAIN.encode(),
+                     b"BORE-base-version: 7.1.0r2", 1)
+        )
     digest = _base.hashlib.sha256(data).hexdigest()
     if digest != port_hash:
         raise _base.FinalizeError(f"reviewed Linux 7.4 BORE {version} sched_ext adapter changed")

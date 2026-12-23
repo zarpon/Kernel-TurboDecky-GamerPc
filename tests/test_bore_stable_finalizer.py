@@ -34,6 +34,7 @@ class BoreStableFinalizerTests(unittest.TestCase):
     def make_lock(
         self, directory: Path, *, kernel_version: str = "7.1.5",
         source_target: str = "7.1.5", project_version: str = "6.8.0",
+        runtime_version: str | None = None,
     ) -> tuple[Path, dict[str, object], dict[str, object]]:
         resolved = directory / ".resolved-patches"
         patch = resolved / "files/01-bore.patch"
@@ -43,7 +44,7 @@ class BoreStableFinalizerTests(unittest.TestCase):
             "From 1 Mon Sep 17 00:00:00 2001\n"
             f"Subject: [PATCH] linux{source_target}-bore-{project_version}\n\n"
             "diff --git a/kernel/sched/bore.c b/kernel/sched/bore.c\n"
-            f'+#define SCHED_BORE_VERSION  "{project_version}"\n'
+            f'+#define SCHED_BORE_VERSION  "{runtime_version or project_version}"\n'
             "+sched_bore\n"
         ).encode()
         patch.write_bytes(data)
@@ -114,6 +115,28 @@ class BoreStableFinalizerTests(unittest.TestCase):
             record, patch = finalizer.load_locked_bore(lock_path, "7.1.5")
             self.assertEqual(record, expected)
             self.assertEqual(patch.name, "01-bore.patch")
+
+    def test_revision_stays_in_lock_and_subject_when_banner_retains_base(self) -> None:
+        for banner, accepted in (("7.1.0", True), ("7.1.0r2", True), ("7.1.0r3", False), ("7.0.9", False)):
+            with self.subTest(banner=banner), tempfile.TemporaryDirectory() as directory:
+                lock, expected, _coexistence = self.make_lock(
+                    Path(directory), kernel_version="7.4", source_target="7.4-rc7",
+                    project_version="7.1.0r2", runtime_version=banner,
+                )
+                if not accepted:
+                    with self.assertRaisesRegex(finalizer.FinalizeError, "runtime header version"):
+                        finalizer.load_locked_bore(lock, "7.4")
+                    continue
+                record, source = finalizer.load_locked_bore(lock, "7.4")
+                self.assertEqual(record, expected)
+                self.assertEqual(record["project_version"], "7.1.0r2")
+                port = finalizer.materialize_bore_patchlevel_port(lock, record, source, "7.4")
+                patched = (lock.parent / port["output"]).read_text()
+                self.assertEqual(
+                    patched,
+                    source.read_text().replace("Subject: [PATCH] linux7.4-rc7-bore-7.1.0r2",
+                                               "Subject: [PATCH] linux7.4-bore-7.1.0r2"),
+                )
 
     def test_exact_sched_ext_patch_is_validated(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -248,7 +271,7 @@ class BoreStableFinalizerTests(unittest.TestCase):
             self.assertIn("reweight_task_fair(task_rq(p), p, &lw)", (lock.parent / port["output"]).read_text())
 
     def test_linux74_native_weight_port_is_bound_to_both_inputs(self) -> None:
-        for version, suffix in (("7.0.5", "705"), ("7.0.6", "706"), ("7.1.0", "710")):
+        for version, suffix in (("7.0.5", "705"), ("7.0.6", "706"), ("7.1.0", "710"), ("7.1.0r2", "710R2")):
             with self.subTest(version=version):
                 self.check_linux74_native_weight_port(version, suffix)
 
@@ -276,10 +299,12 @@ class BoreStableFinalizerTests(unittest.TestCase):
             self.assertEqual(port["source_sha256"], coex["sha256"])
             out = (lock.parent / port["output"]).read_bytes()
             self.assertEqual(hashlib.sha256(out).hexdigest(), getattr(finalizer, f"_BORE{suffix}_PORT"))
-            helper = b"bore_load_weight" if version == "7.1.0" else b"load_weight_of_prio_bore"
+            helper = b"bore_load_weight" if version.startswith("7.1.0") else b"load_weight_of_prio_bore"
             self.assertIn(helper + b"(clamp_t(int, prio, 0, last), &lw)", out)
             self.assertIn(b"reweight_task_fair(task_rq(p), p, &lw)", out)
             self.assertNotIn(b"sched_prio_to_weight[prio]", out)
+            if version == "7.1.0r2":
+                self.assertNotIn(b"diff --git a/kernel/sched/bore.c", out)
             self.assertEqual(json.loads(lock.read_text())["components"]
                              ["bore_sched_ext_coexistence"]["compatibility_port"], port)
 
