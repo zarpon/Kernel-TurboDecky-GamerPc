@@ -8,7 +8,7 @@
   "run_attempt": 1,
   "run_id": 52438272330,
   "run_number": 853,
-  "status": "queued",
-  "updated_at": "2026-12-29T03:06:03Z",
+  "status": "in_progress",
+  "updated_at": "2026-12-29T03:06:07Z",
   "workflow": "Build latest upstream TurboDecky GamerPc kernel"
 }
